@@ -19,10 +19,10 @@ jobs:
       - uses: bencherdev/bencher@main
 
       - name: Setup Miniconda
-        uses: conda-incubator/setup-miniconda@v3
+        uses: conda-incubator/setup-miniconda@v4
         with:
             channels: conda-forge,defaults
-            python-version: 3.11
+            python-version: 3.12
             channel-priority: true
 
       - name: Install Non-Python Dependencies

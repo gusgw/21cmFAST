@@ -167,7 +167,7 @@ HaloProperties get_halobox_averages(HaloBox *grids) {
 
 #pragma omp parallel for reduction(+ : mean_count, mean_mass, mean_stars, mean_stars_mini, \
                                        mean_sfr, mean_sfr_mini, mean_n_ion, mean_xray, mean_wsfr)
-    for (int i = 0; i < HII_TOT_NUM_PIXELS; i++) {
+    for (index_huge i = 0; i < HII_TOT_NUM_PIXELS; i++) {
         mean_sfr += grids->halo_sfr[i];
         mean_n_ion += grids->n_ion[i];
         if (astro_options_global->USE_TS_FLUCT) {
@@ -176,7 +176,8 @@ HaloProperties get_halobox_averages(HaloBox *grids) {
         if (astro_options_global->USE_MINI_HALOS) {
             mean_sfr_mini += grids->halo_sfr_mini[i];
         }
-        if (astro_options_global->INHOMO_RECO) mean_wsfr += grids->whalo_sfr[i];
+        if (uses_recombination(astro_options_global->RECOMB_MODEL))
+            mean_wsfr += grids->whalo_sfr[i];
 
         if (config_settings.EXTRA_HALOBOX_FIELDS) {
             mean_count += grids->count[i];
@@ -212,7 +213,7 @@ void mean_fix_grids(double M_min, double M_max, HaloBox *grids, ScalingConstants
     HaloProperties averages_hbox;
     averages_hbox = get_halobox_averages(grids);
 
-    unsigned long long int idx;
+    index_huge idx;
 #pragma omp parallel for num_threads(simulation_options_global->N_THREADS) private(idx)
     for (idx = 0; idx < HII_TOT_NUM_PIXELS; idx++) {
         grids->halo_sfr[idx] *= averages_global.halo_sfr / averages_hbox.halo_sfr;
@@ -223,7 +224,7 @@ void mean_fix_grids(double M_min, double M_max, HaloBox *grids, ScalingConstants
         if (astro_options_global->USE_TS_FLUCT) {
             grids->halo_xray[idx] *= averages_global.halo_xray / averages_hbox.halo_xray;
         }
-        if (astro_options_global->INHOMO_RECO) {
+        if (uses_recombination(astro_options_global->RECOMB_MODEL)) {
             grids->whalo_sfr[idx] *=
                 averages_global.fescweighted_sfr / averages_hbox.fescweighted_sfr;
         }
@@ -318,7 +319,7 @@ int set_fixed_grids(double M_min, double M_max, InitialConditions *ini_boxes, fl
     float *vel_pointers[3];
     float *vel_pointers_2LPT[3];
     int grid_dim[3];
-    unsigned long long int num_pixels;
+    size_huge num_pixels;
     float *dens_pointer;
     int out_dim[3] = {simulation_options_global->HII_DIM, simulation_options_global->HII_DIM,
                       HII_D_PARA};  // always output to lowres grid
@@ -354,7 +355,7 @@ int set_fixed_grids(double M_min, double M_max, InitialConditions *ini_boxes, fl
     set_integral_constants(&integral_cond, ev_consts->redshift, M_min, M_max, M_cell);
 #pragma omp parallel num_threads(simulation_options_global->N_THREADS)
     {
-        unsigned long long int i;
+        index_huge i;
         double dens;
 #pragma omp for reduction(min : min_density) reduction(max : max_density)
         for (i = 0; i < num_pixels; i++) {
@@ -388,10 +389,10 @@ int set_fixed_grids(double M_min, double M_max, InitialConditions *ini_boxes, fl
 
     LOG_DEBUG("Mean halo boxes || M = [%.2e %.2e] | Mcell = %.2e", M_min, M_max, M_cell);
     // These tables are coarser than needed, an initial loop for Mturn to find limits may help
-    if (matter_options_global->USE_INTERPOLATION_TABLES > 1) {
-        if (astro_options_global->INTEGRATION_METHOD_ATOMIC == 1 ||
+    if (uses_hmf_interpolation(matter_options_global->USE_INTERPOLATION_TABLES)) {
+        if (astro_options_global->INTEGRATION_METHOD_ATOMIC == INTEGRATION_METHOD_GAUSS_LEGENDRE ||
             (astro_options_global->USE_MINI_HALOS &&
-             astro_options_global->INTEGRATION_METHOD_MINI == 1)) {
+             astro_options_global->INTEGRATION_METHOD_MINI == INTEGRATION_METHOD_GAUSS_LEGENDRE)) {
             initialise_GL(integral_cond.lnM_min, integral_cond.lnM_max);
         }
         // This table assumes no reionisation feedback
@@ -417,7 +418,7 @@ int set_fixed_grids(double M_min, double M_max, InitialConditions *ini_boxes, fl
                        &integral_cond);
 
     LOG_ULTRA_DEBUG("Cell 0 Totals: SF: %.2e, NI: %.2e", grids->halo_sfr[0], grids->n_ion[0]);
-    if (astro_options_global->INHOMO_RECO) {
+    if (uses_recombination(astro_options_global->RECOMB_MODEL)) {
         LOG_ULTRA_DEBUG("FESC * SF %.2e", grids->whalo_sfr[0]);
     }
     if (astro_options_global->USE_TS_FLUCT) {
@@ -473,17 +474,16 @@ void get_log10_turnovers(InitialConditions *ini_boxes, TsBox *previous_spin_temp
 
 #pragma omp parallel num_threads(simulation_options_global->N_THREADS)
     {
-        unsigned long long int i;
+        index_huge i;
         double J21_val, Gamma12_val, zre_val;
-        double curr_vcb = consts->vcb_norel;
+        double curr_vcb = consts->vcb_const;
         double M_turn_m;
         double M_turn_a = consts->mturn_a_nofb;
         double M_turn_r;
 
 #pragma omp for reduction(+ : log10_mturn_m_avg, log10_mturn_a_avg)
         for (i = 0; i < HII_TOT_NUM_PIXELS; i++) {
-            if (!astro_options_global->FIX_VCB_AVG &&
-                matter_options_global->USE_RELATIVE_VELOCITIES) {
+            if (matter_options_global->V_CB_MODEL == V_CB_MODEL_FLUCTS) {
                 curr_vcb = ini_boxes->lowres_vcb[i];
             }
             J21_val = Gamma12_val = zre_val = 0.;
@@ -548,7 +548,7 @@ void sum_halos_onto_grid(double redshift, InitialConditions *ini_boxes, HaloCata
                        mturn_m_grid, grids, out_dim, consts);
 
     LOG_SUPER_DEBUG("Cell 0 Totals: SF: %.2e NI: %.2e", grids->halo_sfr[0], grids->n_ion[0]);
-    if (astro_options_global->INHOMO_RECO) {
+    if (uses_recombination(astro_options_global->RECOMB_MODEL)) {
         LOG_SUPER_DEBUG("FESC * SF %.2e", grids->whalo_sfr[0]);
     }
     if (astro_options_global->USE_TS_FLUCT) {
@@ -576,7 +576,7 @@ int ComputeHaloBox(double redshift, InitialConditions *ini_boxes, HaloCatalog *h
 
         LOG_DEBUG("Resetting halobox dim %d %llu %llu", simulation_options_global->HII_DIM,
                   HII_D_PARA, HII_TOT_NUM_PIXELS);
-        unsigned long long int idx;
+        index_huge idx;
 #pragma omp parallel for num_threads(simulation_options_global->N_THREADS) private(idx)
         for (idx = 0; idx < HII_TOT_NUM_PIXELS; idx++) {
             grids->n_ion[idx] = 0.0;
@@ -587,7 +587,7 @@ int ComputeHaloBox(double redshift, InitialConditions *ini_boxes, HaloCatalog *h
             if (astro_options_global->USE_MINI_HALOS) {
                 grids->halo_sfr_mini[idx] = 0.0;
             }
-            if (astro_options_global->INHOMO_RECO) {
+            if (uses_recombination(astro_options_global->RECOMB_MODEL)) {
                 grids->whalo_sfr[idx] = 0.0;
             }
             if (config_settings.EXTRA_HALOBOX_FIELDS) {
@@ -608,12 +608,6 @@ int ComputeHaloBox(double redshift, InitialConditions *ini_boxes, HaloCatalog *h
         double M_min = minimum_source_mass(redshift, false);
         double M_max_integral;
 
-        init_ps();
-        if (matter_options_global->USE_INTERPOLATION_TABLES > 0) {
-            // this needs to be initialised above MMax because of Nion_General
-            initialiseSigmaMInterpTable(M_min / 2, M_MAX_INTEGRAL);
-        }
-
         float *mturn_a_grid = NULL;
         float *mturn_m_grid = NULL;
         if (astro_options_global->USE_MINI_HALOS) {
@@ -625,14 +619,14 @@ int ComputeHaloBox(double redshift, InitialConditions *ini_boxes, HaloCatalog *h
                             mturn_m_grid, &hbox_consts, mturn_averages);
         grids->log10_Mcrit_ACG_ave = mturn_averages[0];
         grids->log10_Mcrit_MCG_ave = mturn_averages[1];
-        if (matter_options_global->SOURCE_MODEL > 2) {
+        if (source_model_uses_sampled_halos(matter_options_global->SOURCE_MODEL)) {
             sum_halos_onto_grid(redshift, ini_boxes, halos, mturn_a_grid, mturn_m_grid,
                                 &hbox_consts, grids);
         }
         // set sub-catalogue properties
-        if (matter_options_global->SOURCE_MODEL == 4) {
+        if (matter_options_global->SOURCE_MODEL == SOURCE_MODEL_CHMF_SAMPLER) {
             M_max_integral = simulation_options_global->SAMPLER_MIN_MASS;
-        } else if (matter_options_global->SOURCE_MODEL == 3) {
+        } else if (matter_options_global->SOURCE_MODEL == SOURCE_MODEL_DEXM_ESF) {
             M_max_integral = RtoM(physconst.l_factor * simulation_options_global->BOX_LEN /
                                   simulation_options_global->DIM);
         } else {
@@ -653,10 +647,6 @@ int ComputeHaloBox(double redshift, InitialConditions *ini_boxes, HaloCatalog *h
         //  use the cell-weighted average of the log10(Mturn) (see issue #369)
         LOG_SUPER_DEBUG("log10 Mutrn ACG: %.6e", pow(10, grids->log10_Mcrit_ACG_ave));
         LOG_SUPER_DEBUG("log10 Mutrn MCG: %.6e", pow(10, grids->log10_Mcrit_MCG_ave));
-
-        if (matter_options_global->USE_INTERPOLATION_TABLES > 0) {
-            freeSigmaMInterpTable();
-        }
     }
     Catch(status) { return (status); }
     LOG_DEBUG("Done.");
@@ -666,7 +656,7 @@ int ComputeHaloBox(double redshift, InitialConditions *ini_boxes, HaloCatalog *h
 // test function for getting halo properties from the wrapper, can use a lot of memory for large
 // catalogs
 int test_halo_props(double redshift, float *vcb_grid, float *J21_LW_grid, float *z_re_grid,
-                    float *Gamma12_ion_grid, unsigned long long int n_halos, float *halo_masses,
+                    float *Gamma12_ion_grid, size_huge n_halos, float *halo_masses,
                     float *halo_coords, float *star_rng, float *sfr_rng, float *xray_rng,
                     float *halo_props_out) {
     int status;
@@ -688,11 +678,11 @@ int test_halo_props(double redshift, float *vcb_grid, float *J21_LW_grid, float 
 #pragma omp parallel num_threads(simulation_options_global->N_THREADS)
         {
             int x, y, z;
-            unsigned long long int i_halo, i_cell;
+            index_huge i_halo, i_cell;
             double m;
             double J21_val, Gamma12_val, zre_val;
 
-            double curr_vcb = hbox_consts.vcb_norel;
+            double curr_vcb = hbox_consts.vcb_const;
             double M_turn_m = hbox_consts.mturn_m_nofb;
             double M_turn_a = hbox_consts.mturn_a_nofb;
             double M_turn_r = 0.;
@@ -730,8 +720,7 @@ int test_halo_props(double redshift, float *vcb_grid, float *J21_LW_grid, float 
                 // NOTE: I could easily apply reionization feedback without minihalos but this was
                 // not done previously
                 if (astro_options_global->USE_MINI_HALOS) {
-                    if (!astro_options_global->FIX_VCB_AVG &&
-                        matter_options_global->USE_RELATIVE_VELOCITIES)
+                    if (matter_options_global->V_CB_MODEL == V_CB_MODEL_FLUCTS)
                         curr_vcb = vcb_grid[i_cell];
 
                     J21_val = Gamma12_val = zre_val = 0.;
@@ -812,7 +801,7 @@ int convert_halo_props(double redshift, InitialConditions *ics, TsBox *prev_ts,
         simulation_options_global->HII_DIM / (double)simulation_options_global->DIM;
 #pragma omp parallel num_threads(simulation_options_global->N_THREADS)
     {
-        unsigned long long int i_halo;
+        index_huge i_halo;
         double m;
 
         double M_turn_m = hbox_consts.mturn_m_nofb;
@@ -864,7 +853,7 @@ int convert_halo_props(double redshift, InitialConditions *ics, TsBox *prev_ts,
                 halo_catalog_out->stellar_mini[i_halo] = out_props.stellar_mass_mini;
                 halo_catalog_out->sfr_mini[i_halo] = out_props.sfr_mini;
             }
-            if (astro_options_global->INHOMO_RECO) {
+            if (uses_recombination(astro_options_global->RECOMB_MODEL)) {
                 halo_catalog_out->fesc_sfr[i_halo] = out_props.fescweighted_sfr;
             }
             if (astro_options_global->USE_TS_FLUCT) {

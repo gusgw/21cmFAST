@@ -15,7 +15,6 @@ on:
 
 jobs:
   tests:
-    if: "!contains(github.event.pull_request.labels.*.name, 'auto-pr')"
     env:
       ENV_NAME: tests
       PYTHON: ${{ matrix.python-version }}
@@ -27,7 +26,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        python-version: ["3.11"]
+        python-version: ["3.13"]  # latest version of python we support.
         tutorial: ["coeval_cubes", "caching", "lightcones"]
     defaults:
      run:
@@ -44,7 +43,7 @@ jobs:
         run: echo "commit_message=$(git show -s --format=%s)" >> "$GITHUB_ENV"
 
       - name: Setup Miniconda
-        uses: conda-incubator/setup-miniconda@v3
+        uses: conda-incubator/setup-miniconda@v4
         with:
           channels: conda-forge,defaults
           python-version: ${{ matrix.python-version }}
@@ -64,7 +63,7 @@ jobs:
 
       - name: Install Non-Python Dependencies
         run: |
-          conda install -y fftw gsl pkg-config
+          conda install -y pip fftw gsl numba compilers pkg-config
 
       - name: Install 21cmFAST
         run: |

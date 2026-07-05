@@ -40,8 +40,6 @@ int ComputeBrightnessTemp(float redshift, TsBox *spin_temp, IonizedBox *ionized_
 
         float const_factor, T_rad, pixel_x_HI, pixel_deltax, H;
 
-        init_ps();
-
         T_rad = physconst.T_cmb * (1 + redshift);
         H = hubble(redshift);
         const_factor = 27 *
@@ -60,7 +58,7 @@ int ComputeBrightnessTemp(float redshift, TsBox *spin_temp, IonizedBox *ionized_
                                 T_rad) private(i, j, k, pixel_deltax, pixel_x_HI)               \
     num_threads(simulation_options_global -> N_THREADS)
         {
-            unsigned long long int index;
+            index_huge index;
 #pragma omp for reduction(+ : ave)
             for (i = 0; i < simulation_options_global->HII_DIM; i++) {
                 for (j = 0; j < simulation_options_global->HII_DIM; j++) {

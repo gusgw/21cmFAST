@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Annotated, Any, ClassVar, Literal, Self, get_args
 
 import attrs
+import deprecation
 import numpy as np
 from astropy import constants
 from astropy import units as un
@@ -32,6 +33,7 @@ import py21cmfast.c_21cmfast as lib
 from .._cfg import config
 from ._utils import snake_to_camel
 from .classy_interface import (
+    compute_rms,
     find_redshift_kinematic_decoupling,
     get_transfer_function,
     k_transfer,
@@ -66,8 +68,30 @@ def logtransformer(x, att: attrs.Attribute):
 
 
 def dex2exp_transformer(x, att: attrs.Attribute):
-    """Convert from dex to exponential space."""
-    return 2.3025851 * x
+    """
+    Convert from dex to exponential space.
+
+    Notes
+    -----
+    The reason why we convert our sigma parameters (the width of the lognormal distributions)
+    from base-10 to base-e is because the C code works with lognormal distributions in base-e, for the
+    following reasons:
+    1. If HALO_SCALING_RELATIONS_MEDIAN = False, the mu parameter of the distribution has to be adjusted
+    by a factor of the form  exp(-sigma^2 /2), if the distribution and sigma are in base-e, or by
+    a factor of the form 10^{-ln(10)*sigma^2 /2} if the distribution and sigma are in base-10. Using
+    base-e in the C code saves us from multiplying by ln(10).
+    2. In the case of stellar mass (stellar fraction), there is a multiplicative term of the form
+    exp(-M_turn/M). Numerically, it is more efficient to combine the arguments of this exponent
+    with the normally distributed random variable (to make the distribution log-normal), which is
+    what the C code does. Working with base-10 in the C could would require having an expression like
+    10^[-M_turn/M /ln(10)], if we wish to combine the arguments in the power-law. Since the C code
+    works with base-e, it saves the need to divide by ln(10).
+
+    While the multiplication/division by ln(10) is not a major overhead for one halo, when the box
+    contains billions of halos that are evolved through various redshift snapshots, the work with
+    base-e in the C code saves us from executing billions of unnecessary multiplications/divisions.
+    """
+    return np.log(10) * x
 
 
 def choice_transformer(choice: str, att: attrs.Attribute) -> int:
@@ -109,6 +133,10 @@ Planck18 = Planck15.clone(
     Neff=3.044,
     name="Planck18",
 )
+
+# The mean value of the amplitude of the relative velocity between baryons and cold dark matter at kinematic decoupling, in km/s,
+# for LCDM Planck 2018 cosmology
+V_CB_AVG_DEFAULT = 27.0
 
 
 @attrs.define(frozen=True, kw_only=True)
@@ -318,12 +346,30 @@ class Table1D:
 
 @attrs.define(frozen=True, kw_only=True)
 class CosmoTables:
-    """Class for storing interpolation tables of cosmological functions (e.g. transfer functions, growth factor)."""
+    """Class for storing interpolation tables of cosmological functions (e.g. transfer functions, growth factor).
 
-    transfer_density: Table1D = field(default=None)
-    transfer_vcb: Table1D = field(default=None)
-    ps_norm: float = field(default=None)
-    USE_SIGMA_8: bool = field(default=None)
+    Attributes
+    ----------
+    transfer_density : Table1D | None
+        Interpolation table for the density transfer function.
+        In InputParameters, becomes non-trivial only if MatterOptions.POWER_SPECTRUM is set to "CLASS".
+    transfer_vcb : Table1D | None
+        Interpolation table for the velocity transfer function.
+        In InputParameters, becomes non-trivial only if MatterOptions.POWER_SPECTRUM is set to "CLASS" and MatterOptions.V_CB_MODEL = "FLUCTS".
+    USE_SIGMA_8 : bool | None
+        Flag to indicate whether to use CosmoParams.SIGMA_8 or CosmoParams.A_s for the normalization of the power spectrum.
+    ps_norm : float | None
+        Normalization factor for the power spectrum. If USE_SIGMA_8 is True, this is set to CosmoParams.SIGMA_8, otherwise it is set to CosmoParams.A_s.
+    V_CB_AVG : float | None
+        Mean value of the amplitude of the relative velocity between baryons and cold dark matter at kinematic decoupling, in km/s.
+        In InputParameters, becomes non-trivial only if MatterOptions.V_CB_MODEL is set to "AVG-AUTO".
+    """
+
+    transfer_density: Table1D | None = field(default=None)
+    transfer_vcb: Table1D | None = field(default=None)
+    ps_norm: float | None = field(default=None)
+    USE_SIGMA_8: bool | None = field(default=None)
+    V_CB_AVG: float | None = field(default=None)
 
     @classmethod
     def new(cls, x: dict | Self | None = None, **kwargs):
@@ -367,6 +413,8 @@ class CosmoTables:
             cstruct.ps_norm = self.ps_norm
         if self.USE_SIGMA_8 is not None:
             cstruct.USE_SIGMA_8 = bool(self.USE_SIGMA_8)
+        if self.V_CB_AVG is not None:
+            cstruct.V_CB_AVG = self.V_CB_AVG
         if self.transfer_density is not None:
             cstruct.set_transfer_density(self.transfer_density._cstruct)
         if self.transfer_vcb is not None:
@@ -595,26 +643,28 @@ class MatterOptions(InputStruct):
         Determines which halo mass function to be used for the normalisation of the
         collapsed fraction (default Sheth-Tormen). Should be one of the
         following codes:
-
-        * PS (Press-Schechter)
-        * ST (Sheth-Tormen)
-        * Watson (Watson FOF)
-        * Watson-z (Watson FOF-z)
-        * Delos (Delos+23)
-
-    USE_RELATIVE_VELOCITIES
+        PS (Press-Schechter)
+        ST (Sheth-Tormen)
+        Watson (Watson FOF)
+        Watson-z (Watson FOF-z)
+        Delos (Delos+23)
+        Reed07 (Reed+07; arXiv:0607150)
+        Yung24 (Yung+24; arXiv:2304.04348)
+    USE_RELATIVE_VELOCITIES: bool or None, optional
         Flag to decide whether to use relative velocities.
-        If True, POWER_SPECTRUM is automatically set to 5. Default False.
+        This parameter is deprecated and will be removed in a future version, see V_CB_MODEL for the new method
+        to control the relative velocity.
     POWER_SPECTRUM
-        Determines which power spectrum to use, default EH (unless `USE_RELATIVE_VELOCITIES`
-        is True). Use the following codes:
+        Determines which power spectrum to use, default EH (unless `V_CB_MODEL`
+        is "FLUCTS"). Use the following codes:
 
         * EH : Eisenstein & Hu 1999
         * BBKS: Bardeen et al. 1986
         * EFSTATHIOU: Efstathiou et al. 1992
         * PEEBLES: Peebles 1980
         * WHITE: White 1985
-        * CLASS: Uses fits from the CLASS code
+        * CLASS: Runs the CLASS code to compute the power spectrum. This is the most precise, but also the slowest (can take ~30 seconds
+          at most and can be reduced if USE_MINI_HALOS=False or K_MAX_FOR_CLASS is set to a low value).
     PERTURB_ON_HIGH_RES
         Whether to perform the Zel'Dovich or 2LPT perturbation on the low or high
         resolution grid.
@@ -668,6 +718,18 @@ class MatterOptions(InputStruct):
     KEEP_3D_VELOCITIES
         Whether to keep the 3D velocities in the ICs.
         If False, only the z velocity is kept.
+    V_CB_MODEL
+        The model to use for the relative velocity field between the (cold) dark matter and the baryons,
+        at the moment of kinematic decoupling. Options are:
+
+        * ``NONE``: Zero relative velocity is assumed.
+        * ``AVG-AUTO``: The mean of the amplitude of the relative velocity is used in every cell in the box. It is computed from linear theory,
+          given the cosmological parameters.
+        * ``FLUCTS``: The relative velocity field is computed on the Lagrangian grid using linear theory. The relative velocity field
+          is assumed to be curl-free and completely correlated with the density field (in Fourier space). In this option, POWER_SPECTRUM
+          is automatically set to ``CLASS``.
+        * ``AVG-DEBUG``: A single value for the amplitude of the relative velocity is used in every cell in the box. It is set by the ``V_CB_AVG_DEBUG``
+        parameter in AstroParams. This is only for debugging purposes and should not be used in production.
     SOURCE_MODEL
         The source model to use in the simulation. Options are:
 
@@ -695,8 +757,13 @@ class MatterOptions(InputStruct):
           the 'DEXM-ESF' method for halos above the HII_DIM cell mass.
     """
 
-    HMF: Literal["PS", "ST", "WATSON", "WATSON-Z", "DELOS"] = choice_field(default="ST")
-    USE_RELATIVE_VELOCITIES: bool = field(default=False, converter=bool)
+    HMF: Literal["PS", "ST", "WATSON", "WATSON-Z", "DELOS", "REED07", "YUNG24"] = (
+        choice_field(default="ST")
+    )
+    _USE_RELATIVE_VELOCITIES: bool | None = field(
+        default=None, converter=attrs.converters.optional(bool)
+    )
+    V_CB_MODEL: Literal["NONE", "AVG-AUTO", "FLUCTS", "AVG-DEBUG"] = choice_field()
     POWER_SPECTRUM: Literal["EH", "BBKS", "EFSTATHIOU", "PEEBLES", "WHITE", "CLASS"] = (
         choice_field()
     )
@@ -729,13 +796,59 @@ class MatterOptions(InputStruct):
 
     @POWER_SPECTRUM.default
     def _ps_default(self):
-        return "CLASS" if self.USE_RELATIVE_VELOCITIES else "EH"
+        return "CLASS" if self.V_CB_MODEL == "FLUCTS" else "EH"
 
     @POWER_SPECTRUM.validator
     def _POWER_SPECTRUM_vld(self, att, val):
-        if self.USE_RELATIVE_VELOCITIES and val != "CLASS":
+        if self.V_CB_MODEL == "FLUCTS" and val != "CLASS":
             raise ValueError(
-                "Can only use 'CLASS' power spectrum with relative velocities"
+                "When using V_CB_MODEL='FLUCTS', you must use POWER_SPECTRUM = 'CLASS'! "
+                "Please set POWER_SPECTRUM to 'CLASS' or change V_CB_MODEL to something else."
+            )
+
+    @cached_property
+    def USE_RELATIVE_VELOCITIES(self) -> bool:
+        """Whether to use the fluctuating field of the relative velocity between (cold) dark matter and baryons.
+
+        This is a deprecated property, and will be removed in v5. Please use V_CB_MODEL instead.
+        """
+        if self._USE_RELATIVE_VELOCITIES is None:
+            # User didn't explicitly set USE_RELATIVE_VELOCITIES, infer from V_CB_MODEL
+            return self.V_CB_MODEL == "FLUCTS"
+        else:
+            return self._USE_RELATIVE_VELOCITIES
+
+    @V_CB_MODEL.default
+    def _default_v_cb_model(self):
+        if self._USE_RELATIVE_VELOCITIES is None:
+            return "NONE"
+
+        warnings.warn(
+            deprecation.DeprecatedWarning(
+                "USE_RELATIVE_VELOCITIES",
+                deprecated_in="4.3.0",
+                removed_in="5.0.0",
+                details=(
+                    "USE_RELATIVE_VELOCITIES is deprecated and will be removed in a future version. "
+                    "Please use V_CB_MODEL directly instead."
+                ),
+            ),
+            stacklevel=2,
+        )
+
+        return "FLUCTS" if self._USE_RELATIVE_VELOCITIES else "NONE"
+
+    @V_CB_MODEL.validator
+    def _v_cb_model_vld(self, att, val):
+        if self._USE_RELATIVE_VELOCITIES is True and val == "NONE":
+            raise ValueError(
+                "V_CB_MODEL is set to 'NONE' but USE_RELATIVE_VELOCITIES is True! "
+                "Either set USE_RELATIVE_VELOCITIES to False or change V_CB_MODEL to 'FLUCTS'."
+            )
+        if self._USE_RELATIVE_VELOCITIES is False and val != "NONE":
+            raise ValueError(
+                f"V_CB_MODEL is set to '{val}' but USE_RELATIVE_VELOCITIES is False! "
+                "Either set USE_RELATIVE_VELOCITIES to True or change V_CB_MODEL to 'FLUCTS'."
             )
 
     @SOURCE_MODEL.validator
@@ -988,7 +1101,7 @@ class SimulationOptions(InputStruct):
         if self._BOX_LEN is not None:
             return self._BOX_LEN
         else:
-            return int(self.HII_DIM * self.LOWRES_CELL_SIZE_MPC)
+            return np.round(self.HII_DIM * self.LOWRES_CELL_SIZE_MPC, 3)
 
     @_HIRES_TO_LOWRES_FACTOR.validator
     def _hires_to_lowres_vld(self, att, val):
@@ -1070,7 +1183,7 @@ class AstroOptions(InputStruct):
     ----------
     USE_MINI_HALOS : bool, optional
         Set to True if using mini-halos parameterization.
-        If True, USE_TS_FLUCT and INHOMO_RECO must be True.
+        If True, USE_TS_FLUCT must be True and RECOMB_MODEL must be not "none".
     USE_X_RAY_HEATING : bool, optional
         Whether to include X-ray heating (useful for debugging).
     USE_CMB_HEATING : bool, optional
@@ -1079,9 +1192,18 @@ class AstroOptions(InputStruct):
     USE_LYA_HEATING : bool, optional
         Whether to use Lyman-alpha heating. (cf Sec. 3 of Reis+2021,
         https://doi.org/10.1093/mnras/stab2089)
-    INHOMO_RECO : bool, optional
+    INHOMO_RECO : bool or None, optional
         Whether to perform inhomogeneous recombinations. Increases the computation
-        time.
+        time. This parameter is deprecated and will be removed in a future version, see RECOMB_MODEL
+        for the new method to control the recombination algorithm.
+    RECOMB_MODEL : str, optional
+        The recombination algorithm used in the code. Options are:
+
+        none: Ignoring recombination completely. This is not physical but allows to run the code much faster that way.
+        homogeneous: Assuming a homogeneous recombination rate. This is not physical but could be useful for debugging
+        or testing purposes, and is slightly faster than the inhomogeneous case.
+        inhomogeneous: The most physical option, where the recombination rate is calculated locally at every cell,
+        as described in Sobacchi & Mesinger 2014.
     USE_TS_FLUCT : bool, optional
         Whether to perform IGM spin temperature fluctuations (i.e. X-ray heating).
         Dramatically increases the computation time.
@@ -1102,10 +1224,11 @@ class AstroOptions(InputStruct):
         * f-photoncons: Adjustment to the escape fraction normalisation, runs one
           calibration simulation to find the adjustment as a function of xH where
           ``f'/f = xH_global/xH_calibration``
-    FIX_VCB_AVG: bool, optional
-        Determines whether to use a fixed vcb=VAVG (*regardless* of
-        USE_RELATIVE_VELOCITIES). It includes the average effect of velocities but not
-        its fluctuations. See `Muñoz+21 <https://arxiv.org/abs/2110.13919>`_)
+    FIX_VCB_AVG: bool or None, optional
+        Whether to fix the amplitude of the relative velocity between (cold) dark matter and
+        baryons on a constant mean value from linear perturbation theory. This parameter is
+        deprecated and will be removed in a future version, see V_CB_MODEL for the new method
+        to control the relative velocity.
     USE_EXP_FILTER: bool, optional
         Use the exponential filter (MFP-epsilon(r) from Davies & Furlanetto 2021) when
         calculating ionising emissivity fields.
@@ -1178,9 +1301,13 @@ class AstroOptions(InputStruct):
     USE_X_RAY_HEATING: bool = field(default=True, converter=bool)
     USE_CMB_HEATING: bool = field(default=True, converter=bool)
     USE_LYA_HEATING: bool = field(default=True, converter=bool)
-    INHOMO_RECO: bool = field(default=False, converter=bool)
+    _INHOMO_RECO: bool | None = field(
+        default=None, converter=attrs.converters.optional(bool)
+    )
     USE_TS_FLUCT: bool = field(default=False, converter=bool)
-    FIX_VCB_AVG: bool = field(default=False, converter=bool)
+    _FIX_VCB_AVG: bool | None = field(
+        default=None, converter=attrs.converters.optional(bool)
+    )
     USE_EXP_FILTER: bool = field(default=True, converter=bool)
     CELL_RECOMB: bool = field(default=True, converter=bool)
     LYA_MULTIPLE_SCATTERING = field(default=False, converter=bool)
@@ -1197,20 +1324,78 @@ class AstroOptions(InputStruct):
     HEAT_FILTER: FilterOptions = choice_field(default="spherical-tophat")
     IONISE_ENTIRE_SPHERE: bool = field(default=False, converter=bool)
     AVG_BELOW_SAMPLER: bool = field(default=True, converter=bool)
+    RECOMB_MODEL: Literal["none", "homogeneous", "inhomogeneous"] = choice_field()
 
     INTEGRATION_METHOD_ATOMIC: IntegralMethods = choice_field(default="GAUSS-LEGENDRE")
     INTEGRATION_METHOD_MINI: IntegralMethods = choice_field(default="GAUSS-LEGENDRE")
+
+    @cached_property
+    def FIX_VCB_AVG(self) -> bool:
+        """Whether to fix the amplitude of the relative velocity between (cold) dark matter and baryons on a constant mean value from linear perturbation theory.
+
+        This is a deprecated property, and will be removed in v5. Please use V_CB_MODEL instead.
+        """
+        return self._FIX_VCB_AVG
+
+    @cached_property
+    def INHOMO_RECO(self) -> bool:
+        """Whether to perform inhomogeneous recombinations.
+
+        This is a deprecated property, and will be removed in v5. Please use RECOMB_MODEL instead.
+        """
+        if self._INHOMO_RECO is None:
+            # User didn't explicitly set INHOMO_RECO, infer from RECOMB_MODEL
+            return self.RECOMB_MODEL != "none"
+        else:
+            return self._INHOMO_RECO
+
+    @RECOMB_MODEL.default
+    def _default_recomb_model(self):
+        if self._INHOMO_RECO is None:
+            return "none"
+
+        warnings.warn(
+            deprecation.DeprecatedWarning(
+                "INHOMO_RECO",
+                deprecated_in="4.2.0",
+                removed_in="5.0.0",
+                details=(
+                    "INHOMO_RECO is deprecated and will be removed in a future version. "
+                    "Please use RECOMB_MODEL directly instead."
+                ),
+            ),
+            stacklevel=2,
+        )
+
+        return "inhomogeneous" if self._INHOMO_RECO else "none"
+
+    @RECOMB_MODEL.validator
+    def _recomb_model_vld(self, att, val):
+        if self._INHOMO_RECO is True and val == "none":
+            raise ValueError(
+                "RECOMB_MODEL is set to 'none' but INHOMO_RECO is True! "
+                "Either set INHOMO_RECO to False or change RECOMB_MODEL to 'homogeneous' or 'inhomogeneous'."
+            )
+        if self._INHOMO_RECO is False and val != "none":
+            raise ValueError(
+                f"RECOMB_MODEL is set to '{val}' but INHOMO_RECO is False! "
+                "Either set INHOMO_RECO to True or change RECOMB_MODEL to 'none'."
+            )
+        if not self.CELL_RECOMB and val == "homogeneous":
+            raise ValueError(
+                "CELL_RECOMB cannot be False when RECOMB_MODEL is 'homogeneous'!"
+            )
 
     @USE_MINI_HALOS.validator
     def _USE_MINI_HALOS_vald(self, att, val):
         """
         Raise an error USE_MINI_HALOS is True with incompatible flags.
 
-        This happens when INHOMO_RECO or USE_TS_FLUCT is False.
+        This happens when RECOMB_MODEL='none' or USE_TS_FLUCT is False.
         """
-        if val and not self.INHOMO_RECO:
+        if val and self.RECOMB_MODEL == "none":
             raise ValueError(
-                "You have set USE_MINI_HALOS to True but INHOMO_RECO is False! "
+                "You have set USE_MINI_HALOS to True but RECOMB_MODEL is 'none'! "
             )
         if val and not self.USE_TS_FLUCT:
             raise ValueError(
@@ -1250,10 +1435,6 @@ class AstroParams(InputStruct):
 
     Parameters
     ----------
-    INHOMO_RECO : bool, optional
-        Whether inhomogeneous recombinations are being calculated. This is not a part of
-        the astro parameters structure, but is required by this class to set some
-        default behaviour.
     HII_EFF_FACTOR : float, optional
         The ionizing efficiency of high-z galaxies (zeta, from Eq. 2 of Greig+2015).
         Higher values tend to speed up reionization.
@@ -1305,7 +1486,7 @@ class AstroParams(InputStruct):
         See Sec 2.1 of Park+2018.
     R_BUBBLE_MAX : float, optional
         Mean free path in Mpc of ionizing photons within ionizing regions (Sec. 2.1.2 of
-        Greig+2015). Default is 50 if ``INHOMO_RECO`` is True, or 15.0 if not.
+        Greig+2015). Default is 50 if `RECOMB_MODEL` is not 'none', or 15.0 if it is.
     ION_Tvir_MIN : float, optional
         Minimum virial temperature of star-forming haloes (Sec 2.1.3 of Greig+2015).
         Given in log10 units.
@@ -1353,9 +1534,15 @@ class AstroParams(InputStruct):
         Lognormal scatter (dex) of the Xray luminosity relation (a function of stellar
         mass, star formation rate and redshift). This scatter is uniform across all
         halo properties and redshifts.
-    FIXED_VAVG : float, optional
-        The fixed value of the average velocity used when AstroOptions.FIX_VCB_AVG is
-        set to True.
+    FIXED_VAVG : float or None, optional
+        A possible input that sets a fixed constant value for the amplitude of the relative velocity between (cold) dark matter and baryons,
+        in units of km/s. Becomes relevant only when AstroOptions.FIX_VCB_AVG is True.
+        This parameter is deprecated and will be removed in a future version, see V_CB_AVG_DEBUG for the new way to directly
+        control this parameter.
+    V_CB_AVG_DEBUG : float, optional
+        A possible input that sets a fixed constant value for the amplitude of the relative velocity between (cold) dark matter and baryons,
+        in units of km/s. Should be used only for debugging and testing purposes.
+        Becomes relevant only when MatterOptions.V_CB_MODEL is "AVG-DEBUG".
     POP2_ION: float, optional
         Number of ionizing photons per baryon produced by Pop II stars.
     POP3_ION: float, optional
@@ -1461,12 +1648,16 @@ class AstroParams(InputStruct):
     SIGMA_SFR_LIM: float = field(
         default=0.19, converter=float, transformer=dex2exp_transformer
     )
-    SIGMA_SFR_INDEX: float = field(default=-0.12, converter=float)
+    SIGMA_SFR_INDEX: float = field(
+        default=-0.12, converter=float, transformer=dex2exp_transformer
+    )
 
     T_RE: float = field(default=2e4, converter=float)
-    FIXED_VAVG: float = field(
-        default=25.86, converter=float, validator=validators.gt(0)
+    _FIXED_VAVG: float | None = field(
+        default=None, converter=attrs.converters.optional(float)
     )
+    V_CB_AVG_DEBUG: float = field(converter=float, validator=validators.gt(0))
+
     POP2_ION: float = field(default=5000.0, converter=float)
     POP3_ION: float = field(default=44021.0, converter=float)
 
@@ -1530,6 +1721,36 @@ class AstroParams(InputStruct):
                 """
             )
 
+    @cached_property
+    def FIXED_VAVG(self) -> float | None:
+        """A fixed constant value for the amplitude of the relative velocity between (cold) dark matter and baryons, in units of km/s.
+
+        Becomes relevant only when AstroOptions.FIX_VCB_AVG is True.
+
+        This is a deprecated property, and will be removed in v5. Please use V_CB_AVG_DEBUG instead.
+        """
+        return self._FIXED_VAVG
+
+    @V_CB_AVG_DEBUG.default
+    def _default_v_cb_avg_debug(self):
+        if self._FIXED_VAVG is None:
+            return V_CB_AVG_DEFAULT
+
+        warnings.warn(
+            deprecation.DeprecatedWarning(
+                "FIXED_VAVG",
+                deprecated_in="4.2.0",
+                removed_in="5.0.0",
+                details=(
+                    "FIXED_VAVG is deprecated and will be removed in a future version. "
+                    "Please use V_CB_AVG_DEBUG directly instead."
+                ),
+            ),
+            stacklevel=2,
+        )
+
+        return self._FIXED_VAVG
+
 
 class InputCrossValidationError(ValueError):
     """Error when two parameters from different structs aren't consistent."""
@@ -1556,10 +1777,15 @@ def get_logspaced_redshifts(
     max_redshift: float,
 ) -> tuple[float, ...]:
     """Compute a sequence of redshifts to evolve over that are log-spaced."""
-    redshifts = [min_redshift]
-    while redshifts[-1] < max_redshift:
-        redshifts.append((redshifts[-1] + 1.0) * z_step_factor - 1.0)
-
+    redshifts = (
+        10
+        ** np.arange(
+            np.log10(1 + min_redshift),
+            np.log10((1 + max_redshift) * z_step_factor),
+            np.log10(z_step_factor),
+        )
+        - 1
+    )
     return tuple(redshifts[::-1])
 
 
@@ -1608,7 +1834,6 @@ class InputParameters:
     astro_options: AstroOptions = input_param_field(AstroOptions)
     astro_params: AstroParams = input_param_field(AstroParams)
     node_redshifts = _field(converter=_node_redshifts_converter)
-    cosmo_tables: CosmoTables = field()
 
     @node_redshifts.default
     def _node_redshifts_default(self):
@@ -1624,16 +1849,19 @@ class InputParameters:
 
     @node_redshifts.validator
     def _node_redshifts_validator(self, att, val):
-        if (self.astro_options.INHOMO_RECO or self.astro_options.USE_TS_FLUCT) and (
-            (max(val) if val else 0.0) < self.simulation_options.Z_HEAT_MAX
-        ):
+        if (
+            self.astro_options.RECOMB_MODEL != "none" or self.astro_options.USE_TS_FLUCT
+        ) and ((max(val) if val else 0.0) < self.simulation_options.Z_HEAT_MAX):
             raise ValueError(
                 "For runs with inhomogeneous recombinations or spin temperature fluctuations,\n"
                 + f"your maximum passed node_redshifts {max(val) if hasattr(val, '__len__') else val} must be above Z_HEAT_MAX {self.simulation_options.Z_HEAT_MAX}"
             )
 
-    @cosmo_tables.default
-    def _cosmo_tables_default(self):
+    @cached_property
+    def cosmo_tables(self) -> CosmoTables:
+        """Cosmological tables and constants derived from fundamental input parameters."""
+        V_CB_AVG = V_CB_AVG_DEFAULT
+
         if self.matter_options.POWER_SPECTRUM == "CLASS":
             if self.simulation_options.K_MAX_FOR_CLASS is not None:
                 k_max = self.simulation_options.K_MAX_FOR_CLASS / un.Mpc
@@ -1666,49 +1894,76 @@ class InputParameters:
                 output="mTk,vTk",
                 P_k_max=k_max,
             )
+
             # Linear matter density transfer function at z=0
             transfer_density = get_transfer_function(
                 classy_output=classy_output, kind="d_m", z=0.0
             )
-            # Linear vcb transfer function at kinematic decoupling
-            z_dec = find_redshift_kinematic_decoupling(classy_output)
-            transfer_vcb = (
-                (
-                    get_transfer_function(
-                        classy_output=classy_output, kind="v_cb", z=z_dec
-                    )
-                    / constants.c  # Need to normalize by c, because ComputeInitialConditions() accepts to receive a dimensionless transfer function
-                ).to(un.dimensionless_unscaled)
-            )
-
             # Include a sample at k=0
             k_transfer_with_0 = np.concatenate(([0.0], k_transfer))
             transfer_density = np.concatenate(([0.0], transfer_density))
-            transfer_vcb = np.concatenate(([0.0], transfer_vcb))
+            # Create a Table1D for the density transfer function
+            transfer_density = Table1D(
+                size=k_transfer_with_0.size,
+                x_values=k_transfer_with_0,
+                y_values=transfer_density,
+            )
+
+            # Find the redshift of kinematic decoupling
+            z_dec = find_redshift_kinematic_decoupling(classy_output)
+
+            # If we use the fluctuations of the v_cb field, find its transfer function at the redshift of kinematic decoupling
+            if self.matter_options.V_CB_MODEL == "FLUCTS":
+                # Linear vcb transfer function at kinematic decoupling
+                transfer_vcb = (
+                    (
+                        get_transfer_function(
+                            classy_output=classy_output, kind="v_cb", z=z_dec
+                        )
+                        / constants.c  # Need to normalize by c, because ComputeInitialConditions() expects to receive a dimensionless transfer function
+                    ).to(un.dimensionless_unscaled)
+                )
+                # Include a sample at k=0
+                transfer_vcb = np.concatenate(([0.0], transfer_vcb))
+                # Create a Table1D for the vcb transfer function
+                transfer_vcb = Table1D(
+                    size=k_transfer_with_0.size,
+                    x_values=k_transfer_with_0,
+                    y_values=transfer_vcb,
+                )
+            else:
+                transfer_vcb = None
+
+            # Compute the RMS value of the v_cb field at kinematic decoupling
+            # For LCDM cosmology with Planck 2018 parameters, the rms is 29.3 km/s
+            V_CB_RMS = (
+                compute_rms(classy_output, kind="v_cb", redshifts=z_dec)
+                .to("km/s")
+                .value[0]
+            )
+            # Assuming a Maxwell-Boltzmann distribution (consistent with the v_cb field distribution when V_CB_MODEL="FLUCTS"),
+            # the mean value is given by the rms times sqrt(8/3pi) = 0.92
+            # This gives a mean value of ~ 27 km/s for Planck 2018 cosmology
+            V_CB_AVG = np.sqrt(8 / (3 * np.pi)) * V_CB_RMS
 
             # we use A_s to normalize the power spectrum only if it was provided
             USE_SIGMA_8 = self.cosmo_params._A_s is None
 
             cosmo_tables = CosmoTables(
-                transfer_density=Table1D(
-                    size=k_transfer_with_0.size,
-                    x_values=k_transfer_with_0,
-                    y_values=transfer_density,
-                ),
-                transfer_vcb=Table1D(
-                    size=k_transfer_with_0.size,
-                    x_values=k_transfer_with_0,
-                    y_values=transfer_vcb,
-                ),
+                transfer_density=transfer_density,
+                transfer_vcb=transfer_vcb,
                 ps_norm=self.cosmo_params.SIGMA_8
                 if USE_SIGMA_8
                 else self.cosmo_params.A_s,
                 USE_SIGMA_8=USE_SIGMA_8,
+                V_CB_AVG=V_CB_AVG,
             )
         else:
             # we ALWAYS use sigma8 to normalize the power spectrum if we don't use CLASS
             cosmo_tables = CosmoTables(
-                ps_norm=self.cosmo_params.SIGMA_8, USE_SIGMA_8=True
+                ps_norm=self.cosmo_params.SIGMA_8,
+                USE_SIGMA_8=True,
+                V_CB_AVG=V_CB_AVG,
             )
         return cosmo_tables
 
@@ -1717,14 +1972,51 @@ class InputParameters:
         if self.matter_options is None:
             return
         if val.USE_MINI_HALOS:
-            if not self.matter_options.USE_RELATIVE_VELOCITIES and not val.FIX_VCB_AVG:
+            if self.matter_options.V_CB_MODEL == "NONE":
                 warnings.warn(
-                    "USE_MINI_HALOS needs USE_RELATIVE_VELOCITIES to get the right evolution!",
+                    "USE_MINI_HALOS needs a non-trivial V_CB_MODEL to get the right evolution!",
                     stacklevel=2,
                 )
             if self.matter_options.SOURCE_MODEL == "CONST-ION-EFF":
                 raise ValueError(
                     "SOURCE_MODEL == 'CONST-ION-EFF' is not compatible with USE_MINI_HALOS=True"
+                )
+        elif self.matter_options.V_CB_MODEL != "NONE":
+            warnings.warn(
+                "USE_MINI_HALOS is False but V_CB_MODEL != 'NONE'. Note that the relative velocity between (cold) dark matter and baryons"
+                " is only relevant when mini-halos are present.",
+                stacklevel=2,
+            )
+
+        if self.astro_options.FIX_VCB_AVG is not None:
+            # User set explicitly FIX_VCB_AVG, raise a warning that it is deprecated and will be removed in a future version
+            warnings.warn(
+                deprecation.DeprecatedWarning(
+                    "FIX_VCB_AVG",
+                    deprecated_in="4.3.0",
+                    removed_in="5.0.0",
+                    details=(
+                        "FIX_VCB_AVG is deprecated and will be removed in a future version. "
+                        "Please use V_CB_MODEL directly instead."
+                    ),
+                ),
+                stacklevel=2,
+            )
+            if (
+                not self.astro_options.FIX_VCB_AVG
+                and self.matter_options.V_CB_MODEL == "AVG-DEBUG"
+            ):
+                raise ValueError(
+                    "FIX_VCB_AVG=False is not compatible with V_CB_MODEL = 'AVG-DEBUG'! "
+                    "Either change V_CB_MODEL or set FIX_VCB_AVG to True."
+                )
+            elif (
+                self.astro_options.FIX_VCB_AVG
+                and self.matter_options.V_CB_MODEL != "AVG-DEBUG"
+            ):
+                raise ValueError(
+                    f"FIX_VCB_AVG=True is not compatible with V_CB_MODEL = {self.matter_options.V_CB_MODEL}! "
+                    "Either change V_CB_MODEL or set FIX_VCB_AVG to False."
                 )
 
         if self.matter_options.lagrangian_source_grid:
@@ -1777,11 +2069,11 @@ class InputParameters:
                 f"R_BUBBLE_MAX is larger than BOX_LEN ({val.R_BUBBLE_MAX} > {self.simulation_options.BOX_LEN}). This is not allowed."
             )
 
-        if val.R_BUBBLE_MAX != 50 and self.astro_options.INHOMO_RECO:
+        if val.R_BUBBLE_MAX != 50 and self.astro_options.RECOMB_MODEL != "none":
             warnings.warn(
-                "You are setting R_BUBBLE_MAX != 50 when INHOMO_RECO=True. "
+                "You are setting R_BUBBLE_MAX != 50 when RECOMB_MODEL != 'none'. "
                 "This is non-standard (but allowed), and usually occurs upon manual "
-                "update of INHOMO_RECO",
+                "update of RECOMB_MODEL or R_BUBBLE_MAX",
                 stacklevel=2,
             )
 
@@ -1877,7 +2169,6 @@ class InputParameters:
             "matter_options",
             "astro_params",
             "astro_options",
-            "cosmo_tables",
         ):
             obj = getattr(self, inp_type)
             struct_args[inp_type] = obj.clone(
@@ -1888,33 +2179,13 @@ class InputParameters:
             wrong_key = next(iter(kwargs_copy.keys()))
             raise TypeError(f"{wrong_key} is not a valid keyword input.")
 
-        inputs_clone = self.clone(**struct_args)
-        if inputs_clone.matter_options.POWER_SPECTRUM == "CLASS":
-            if (
-                self.matter_options.POWER_SPECTRUM != "CLASS"
-                or np.any([hasattr(self.cosmo_params, k) for k in kwargs])
-                or (
-                    self.simulation_options.K_MAX_FOR_CLASS
-                    != inputs_clone.simulation_options.K_MAX_FOR_CLASS
-                )
-            ):
-                # we need to run CLASS again and update cosmo_tables
-                struct_args["cosmo_tables"] = inputs_clone._cosmo_tables_default()
-                inputs_clone = self.clone(**struct_args)
-        else:
-            # No need to have the tables from the original inputs, but we do need to change ps_norm and USE_SIGMA_8
-            struct_args["cosmo_tables"] = CosmoTables(
-                ps_norm=inputs_clone.cosmo_params.SIGMA_8, USE_SIGMA_8=True
-            )
-            inputs_clone = self.clone(**struct_args)
-
-        return inputs_clone
+        return self.clone(**struct_args)
 
     @classmethod
     def from_template(
         cls,
         name: str | Path | Sequence[str | Path],
-        random_seed: int,
+        random_seed: int | None = None,
         node_redshifts: tuple[float] | None = None,
         **kwargs,
     ) -> Self:
@@ -1928,7 +2199,7 @@ class InputParameters:
             built from left-to-right so that the parameters at the end of the list
             will have precedence.
         random_seed
-            A random seed to use for the run. Must be specified manually.
+            A random seed to use for the run.
         node_redshifts
             The redshifts at which to evolve the simulation (if applicable). Default
             detects whether evolution is required and sets the node redshifts according
@@ -1942,13 +2213,15 @@ class InputParameters:
         """
         from .._templates import create_params_from_template
 
-        cls_kw = {"random_seed": random_seed}
-        if node_redshifts is not None:
-            cls_kw["node_redshifts"] = node_redshifts
-
         dct = create_params_from_template(name, **kwargs)
-        dct.pop("cosmo_tables")
-        return cls(**dct, **cls_kw)
+        dct.pop("cosmo_tables", None)
+
+        if random_seed is not None:
+            dct["random_seed"] = random_seed
+        if node_redshifts is not None:
+            dct["node_redshifts"] = node_redshifts
+
+        return cls(**dct)
 
     def clone(self, **kwargs) -> Self:
         """Generate a copy of the InputParameter structure with specified changes."""
@@ -2006,7 +2279,7 @@ class InputParameters:
         """Whether evolution is required for these parameters."""
         return (
             self.astro_options.USE_TS_FLUCT
-            or self.astro_options.INHOMO_RECO
+            or self.astro_options.RECOMB_MODEL != "none"
             or self.astro_options.USE_MINI_HALOS
         )
 
@@ -2014,22 +2287,87 @@ class InputParameters:
         self,
         zmin: float = 5.5,
         zmax: float | None = None,
+        step: float | None = None,
         zstep_factor: float | None = None,
+        nz: int | None = None,
     ) -> Self:
-        """Create a new InputParameters instance with logspaced redshifts."""
+        """Create a new InputParameters instance with logspaced redshifts.
+
+        Parameters
+        ----------
+        zmin
+            Minimum redshift of the node grid.
+        zmax
+            Maximum redshift of the node grid. Defaults to ``Z_HEAT_MAX`` from
+            :class:`SimulationOptions`.
+        step
+            Multiplicative step factor between consecutive ``(1 + z)`` values.
+            Defaults to ``ZPRIME_STEP_FACTOR`` from :class:`SimulationOptions`.
+            Ignored when ``nz`` is provided.
+        nz
+            If given, produce exactly ``nz`` redshifts equally spaced in
+            ``log(1 + z)`` between ``zmin`` and ``zmax``, overriding
+            ``step``.
+        """
         if zmax is None:
             zmax = self.simulation_options.Z_HEAT_MAX
 
-        if zstep_factor is None:
-            zstep_factor = self.simulation_options.ZPRIME_STEP_FACTOR
-
-        return self.clone(
-            node_redshifts=get_logspaced_redshifts(
+        if nz is not None:
+            node_redshifts = tuple((np.geomspace(1 + zmin, 1 + zmax, nz) - 1).tolist())
+        else:
+            if step is None and zstep_factor is None:
+                step = self.simulation_options.ZPRIME_STEP_FACTOR
+            elif zstep_factor is not None:
+                step = zstep_factor
+                warnings.warn(
+                    "The `zstep_factor` argument is deprecated and will be removed in a future version. Please use `step` instead.",
+                    DeprecationWarning,
+                    stacklevel=2,
+                )
+            node_redshifts = get_logspaced_redshifts(
                 min_redshift=zmin,
-                z_step_factor=zstep_factor,
+                z_step_factor=step,
                 max_redshift=zmax,
             )
-        )
+
+        return self.clone(node_redshifts=node_redshifts)
+
+    def with_linear_redshifts(
+        self,
+        zmin: float = 5.5,
+        zmax: float | None = None,
+        step: float | None = None,
+        nz: int | None = None,
+    ) -> Self:
+        """Create a new InputParameters instance with linearly-spaced redshifts.
+
+        Parameters
+        ----------
+        zmin
+            Minimum redshift of the node grid.
+        zmax
+            Maximum redshift of the node grid. Defaults to ``Z_HEAT_MAX`` from
+            :class:`SimulationOptions`.
+        zstep
+            Linear step size between consecutive redshifts. The grid will
+            include ``zmin`` and extend up to at least ``zmax``. Ignored when
+            ``nz`` is provided.
+        nz
+            If given, produce exactly ``nz`` redshifts linearly spaced between
+            ``zmin`` and ``zmax``, overriding ``step``.
+        """
+        if zmax is None:
+            zmax = self.simulation_options.Z_HEAT_MAX
+
+        if nz is not None:
+            node_redshifts = tuple(np.linspace(zmin, zmax, nz).tolist())
+        elif step is not None:
+            # Use half-step tolerance so that zmax is always included in the grid.
+            node_redshifts = tuple(np.arange(zmin, zmax + step * 0.5, step).tolist())
+        else:
+            raise ValueError("Either `nz` or `step` must be provided.")
+
+        return self.clone(node_redshifts=node_redshifts)
 
     def asdict(
         self,
@@ -2038,9 +2376,51 @@ class InputParameters:
         remove_base_cosmo: bool = True,
         only_cstruct_params: bool = True,
         use_aliases: bool = True,
+        include_cosmo_tables: Literal["always", "if_cached", "never"] = "always",
     ) -> dict[str, dict[str, Any]]:
-        """Convert the instance to a recursive dictionary."""
+        """Convert the instance to a recursive dictionary.
+
+        Parameters
+        ----------
+        only_structs
+            If True, only include parameter-struct-like fields (including
+            ``cosmo_tables`` when included).
+        camel
+            If True, convert top-level input struct keys to CamelCase.
+        remove_base_cosmo
+            If True, remove the non-serializable ``_base_cosmo`` object from
+            ``cosmo_params``.
+        only_cstruct_params
+            If True, keep only fields that are required by each C struct.
+        use_aliases
+            If True, use constructor aliases for InputStruct fields (e.g. ``DIM``
+            instead of ``_DIM``).
+        include_cosmo_tables
+            Controls whether cached cosmology tables are emitted in the dictionary.
+
+            - ``"always"``: force materialization of :attr:`cosmo_tables` and include
+              it in the output. This is the default for in-memory conversions.
+            - ``"if_cached"``: include tables only if they were already materialized,
+              which avoids triggering CLASS work during serialization.
+            - ``"never"``: omit tables entirely, useful for portable templates.
+        """
         dct = attrs.asdict(self, recurse=True)
+
+        # We use a tri-state here because different writers need different behavior:
+        # full in-memory snapshots, cache writes that should not trigger CLASS, and
+        # portable template files that should never store derived tables.
+        if include_cosmo_tables == "always":
+            dct["cosmo_tables"] = attrs.asdict(self.cosmo_tables, recurse=True)
+        elif include_cosmo_tables == "if_cached":
+            # On attrs slot classes, the cached value is absent until materialized,
+            # and object.__getattribute__ raises AttributeError in that case.
+            try:
+                cosmo_tables = object.__getattribute__(self, "cosmo_tables")
+            except AttributeError:
+                cosmo_tables = None
+
+            if cosmo_tables is not None:
+                dct["cosmo_tables"] = attrs.asdict(cosmo_tables, recurse=True)
 
         if remove_base_cosmo:
             del dct["cosmo_params"]["_base_cosmo"]

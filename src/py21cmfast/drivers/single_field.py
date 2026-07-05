@@ -26,6 +26,7 @@ from ..wrapper.outputs import (
     TsBox,
     XraySourceBox,
 )
+from ._global_initialization import init_c_state
 from ._param_config import (
     check_output_consistency,
     single_field_func,
@@ -35,8 +36,11 @@ logger = logging.getLogger(__name__)
 
 
 @single_field_func
+@init_c_state(ps=True)
 def compute_initial_conditions(
-    *, inputs: InputParameters, initial_density: np.ndarray | float | None = None
+    *,
+    inputs: InputParameters,
+    initial_density: np.ndarray | float | None = None,
 ) -> InitialConditions:
     r"""
     Compute initial conditions.
@@ -110,6 +114,7 @@ def compute_initial_conditions(
 
 
 @single_field_func
+@init_c_state(broadcast_inputs=True)
 def perturb_field(
     *,
     redshift: float,
@@ -152,6 +157,7 @@ def perturb_field(
 
 
 @single_field_func
+@init_c_state(sigma=True)
 def determine_halo_catalog(
     *,
     redshift: float,
@@ -193,20 +199,24 @@ def determine_halo_catalog(
         descendant_halos = HaloCatalog.dummy()
 
     # Initialize halo list boxes.
-    fields = HaloCatalog.new(
+    halo_catalog = HaloCatalog.new(
         redshift=redshift,
         desc_redshift=descendant_halos.redshift,
         inputs=inputs,
     )
 
     # Run the C Code
-    return fields.compute(
+    halo_catalog.compute(
         ics=initial_conditions,
         descendant_halos=descendant_halos,
     )
 
+    halo_catalog.trim_to_n_halos()
+    return halo_catalog
+
 
 @single_field_func
+@init_c_state(broadcast_inputs=True)
 def perturb_halo_catalog(
     *,
     initial_conditions: InitialConditions,
@@ -283,6 +293,7 @@ def perturb_halo_catalog(
 
 
 @single_field_func
+@init_c_state(sigma=True)
 def compute_halo_grid(
     *,
     redshift: float,
@@ -336,7 +347,7 @@ def compute_halo_grid(
     # NOTE: due to the order, we use the previous spin temp here, like spin_temperature,
     #       but UNLIKE ionize_box, which uses the current box
     # TODO: think about the inconsistency here
-    # NOTE: if USE_MINI_HALOS is TRUE, so is USE_TS_FLUCT and INHOMO_RECO
+    # NOTE: if USE_MINI_HALOS is TRUE, so is USE_TS_FLUCT and RECOMB_MODEL != "none"
     if previous_spin_temp is None:
         if (
             redshift >= inputs.simulation_options.Z_HEAT_MAX
@@ -458,6 +469,7 @@ def interp_halo_boxes(
 #   over multiple redshifts in a nice way using this wrapper.
 # TODO: if we move some code to jax or similar I think this would be one of the first candidates (just filling out some filtered grids)
 @single_field_func
+@init_c_state(broadcast_inputs=True)
 def compute_xray_source_field(
     *,
     initial_conditions: InitialConditions,
@@ -625,6 +637,7 @@ def compute_xray_source_field(
 
 
 @single_field_func
+@init_c_state(sigma=True, heat=True)
 def compute_spin_temperature(
     *,
     initial_conditions: InitialConditions,
@@ -672,7 +685,7 @@ def compute_spin_temperature(
     redshift = perturbed_field.redshift
 
     if redshift >= inputs.simulation_options.Z_HEAT_MAX:
-        previous_spin_temp = TsBox.new(inputs=inputs, redshift=0.0, dummy=True)
+        previous_spin_temp = TsBox.dummy()
 
     if xray_source_box is None:
         if inputs.matter_options.lagrangian_source_grid:
@@ -699,6 +712,7 @@ def compute_spin_temperature(
 
 
 @single_field_func
+@init_c_state(sigma=True, heat=True, recomb=True)
 def compute_ionization_field(
     *,
     perturbed_field: PerturbedField,
@@ -727,8 +741,8 @@ def compute_ionization_field(
     previous_perturbed_field : :class:`~PerturbedField`, optional
         An perturbed field at higher redshift. This is only used if USE_MINI_HALOS is included.
     previous_ionize_box: :class:`IonizedBox` or None
-        An ionized box at higher redshift. This is only used if `INHOMO_RECO` and/or `USE_TS_FLUCT`
-        are true. If either of these are true, and this is not given, then it will be assumed that
+        An ionized box at higher redshift. This is only used if `RECOMB_MODEL != "none"` and/or `USE_TS_FLUCT`
+        is true. If either of these are true, and this is not given, then it will be assumed that
         this is the "first box", i.e. that it can be populated accurately without knowing source
         statistics.
     spin_temp: :class:`TsBox` or None, optional
@@ -794,7 +808,7 @@ def compute_ionization_field(
             raise ValueError("No spin temperature box given but USE_TS_FLUCT=True")
 
         # Run the C Code
-        return box.compute(
+        box.compute(
             perturbed_field=perturbed_field,
             prev_perturbed_field=previous_perturbed_field,
             prev_ionize_box=previous_ionized_box,
@@ -816,10 +830,18 @@ def compute_ionization_field(
             previous_ionized_box=previous_ionized_box,
             spin_temp=spin_temp,
         )
-        return box
+
+    # There is a need to purge the "initial" boxes since they were exposed to C
+    if previous_ionized_box.initial:
+        previous_ionized_box.purge(force=True)
+    if previous_perturbed_field.initial:
+        previous_perturbed_field.purge(force=True)
+
+    return box
 
 
 @single_field_func
+@init_c_state(broadcast_inputs=True)
 def brightness_temperature(
     *,
     ionized_box: IonizedBox,

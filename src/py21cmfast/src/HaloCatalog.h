@@ -4,14 +4,14 @@
 
 #include "InputParameters.h"
 #include "OutputStructs.h"
+#include "indexing.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 int ComputeHaloCatalog(float redshift_desc, float redshift, InitialConditions *boxes,
-                       unsigned long long int random_seed, HaloCatalog *halos_desc,
-                       HaloCatalog *halos);
+                       random_huge random_seed, HaloCatalog *halos_desc, HaloCatalog *halos);
 
 // CUDA utility function (defined in HaloField.cu)
 void updateGlobalParams(SimulationOptions *h_simulation_options, MatterOptions *h_matter_options,

@@ -57,8 +57,9 @@ from scipy.optimize import curve_fit
 
 import py21cmfast.c_21cmfast as lib
 
+from ..drivers._global_initialization import init_c_state
+
 from ._utils import _process_exitcode
-from .cfuncs import broadcast_params
 from .inputs import InputParameters
 from .outputs import InitialConditions
 
@@ -86,7 +87,6 @@ class _PhotonConservationState:
 _photoncons_state = _PhotonConservationState()
 
 
-@broadcast_params
 def _init_photon_conservation_correction(*, inputs, **kwargs):
     # This function calculates the global expected evolution of reionisation and saves
     #   it to C global arrays z_Q and Q_value (as well as other non-global confusingly named arrays),
@@ -198,6 +198,10 @@ def _get_photon_nonconservation_data() -> dict:
     }
 
 
+# NOTE: at the moment, photon non-conservation correction runs without recombination (for some reason...)
+# so the initialization of the recombination rate is not strictly necessary.
+# In case this is changed in the future, it is important to set recomb=True
+@init_c_state(sigma=True, recomb=False)
 def setup_photon_cons(
     initial_conditions: InitialConditions,
     inputs: InputParameters | None = None,
@@ -256,6 +260,13 @@ def setup_photon_cons(
     return photoncons_data
 
 
+@init_c_state(
+    broadcast_inputs=True,
+    ps=True,
+    sigma=True,
+    heat=True,
+    recomb=True,
+)
 def calibrate_photon_cons(
     inputs: InputParameters,
     initial_conditions: InitialConditions,
@@ -279,8 +290,8 @@ def calibrate_photon_cons(
     from ..drivers.single_field import compute_ionization_field, perturb_field
 
     # Create a new astro_params and astro_options just for the photon_cons correction
-    # NOTE: Since the calibration cannot do INHOMO_RECO, we set the R_BUBBLE_MAX
-    #   to the default w/o recombinations ONLY when the original box has INHOMO_RECO enabled.
+    # NOTE: Since the calibration cannot do recombinations, we set the R_BUBBLE_MAX
+    #   to the default w/o recombinations ONLY when the original box has recombinations.
     # TODO: figure out if it's possible to find a "closest" Rmax, since the correction fails when
     # the histories are too different.
 
@@ -293,12 +304,14 @@ def calibrate_photon_cons(
     }
     inputs_calibration = inputs.evolve_input_structs(
         USE_TS_FLUCT=False,
-        INHOMO_RECO=False,
+        RECOMB_MODEL="none",
         USE_MINI_HALOS=False,
         SOURCE_MODEL=source_model_calibration[inputs.matter_options.SOURCE_MODEL],
         PHOTON_CONS_TYPE="no-photoncons",
         R_BUBBLE_MAX=(
-            15 if inputs.astro_options.INHOMO_RECO else inputs.astro_params.R_BUBBLE_MAX
+            15
+            if inputs.astro_options.RECOMB_MODEL != "none"
+            else inputs.astro_params.R_BUBBLE_MAX
         ),
     )
     ib = None
@@ -373,7 +386,7 @@ def calibrate_photon_cons(
 
 # (Jdavies): I needed a function to access the delta z from the wrapper
 # get_photoncons_data does not have the edge cases that adjust_redshifts_for_photoncons does
-@broadcast_params
+@init_c_state(broadcast_inputs=True)
 def get_photoncons_dz(inputs, redshift, **kwargs):
     """Access the delta z arrays from the photon conservation model in C."""
     deltaz = np.zeros(1).astype("f4")

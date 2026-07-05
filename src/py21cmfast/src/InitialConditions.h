@@ -8,8 +8,9 @@
 extern "C" {
 #endif
 #include "OutputStructs.h"
+#include "indexing.h"
 
-int ComputeInitialConditions(unsigned long long random_seed, InitialConditions *boxes);
+int ComputeInitialConditions(random_huge random_seed, InitialConditions *boxes);
 
 void seed_rng_threads(gsl_rng *rng_arr[], unsigned long long int seed);
 void free_rng_threads(gsl_rng *rng_arr[]);

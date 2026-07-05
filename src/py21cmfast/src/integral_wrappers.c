@@ -16,11 +16,6 @@
 #include "scaling_relations.h"
 
 void get_sigma(int n_masses, double *mass_values, double *sigma_out, double *dsigmasqdm_out) {
-    init_ps();
-
-    if (matter_options_global->USE_INTERPOLATION_TABLES > 0)
-        initialiseSigmaMInterpTable(M_MIN_INTEGRAL, 1e20);
-
     int i;
     for (i = 0; i < n_masses; i++) {
         sigma_out[i] = EvaluateSigma(log(mass_values[i]));
@@ -65,12 +60,6 @@ void get_halo_chmf_interval(double redshift, double z_prev, int n_conditions, do
     struct HaloSamplingConstants hs_const_struct;
     stoc_set_consts_z(&hs_const_struct, redshift, z_prev);
 
-    // we're only using the HS constants here to do mass/sigma calculations
-    //   re-doing the sigma tables here lets us integrate below SAMPLER_MIN_MASS
-    //   if requested by the user.
-    if (matter_options_global->USE_INTERPOLATION_TABLES > 0)
-        initialiseSigmaMInterpTable(M_MIN_INTEGRAL, M_MAX_INTEGRAL);
-
     int i, j;
     double exp_n_total;
     double buf;
@@ -109,43 +98,38 @@ void get_halomass_at_probability(double redshift, double z_prev, int n_condition
 
 void get_global_SFRD_z(int n_redshift, double *redshifts, double *log10_turnovers_mcg,
                        double *out_sfrd, double *out_sfrd_mini) {
-    init_ps();
-
-    // a bit hacky, but we need a lower limit for the tables
-    double M_min = minimum_source_mass(redshifts[0], true);
-    if (matter_options_global->USE_INTERPOLATION_TABLES > 0)
-        initialiseSigmaMInterpTable(M_min, 1e20);
-
     ScalingConstants sc;
     set_scaling_constants(redshifts[0], &sc, false);
 
     int i;
     double z_min = simulation_options_global->Z_HEAT_MAX;
     double z_max = 0.;
+    double SFRD_FACTOR, SFRD_FACTOR_MINI;
+
     for (i = 0; i < n_redshift; i++) {
         if (redshifts[i] < z_min) z_min = redshifts[i];
         if (redshifts[i] > z_max) z_max = redshifts[i];
     }
 
-    if (matter_options_global->USE_INTERPOLATION_TABLES > 1) {
+    if (uses_hmf_interpolation(matter_options_global->USE_INTERPOLATION_TABLES)) {
         initialise_SFRD_spline(zpp_interp_points_SFR, z_min, z_max + 0.01, &sc);
     }
 
     for (i = 0; i < n_redshift; i++) {
-        out_sfrd[i] = EvaluateSFRD(redshifts[i], &sc);
-        if (astro_options_global->USE_MINI_HALOS)
-            out_sfrd_mini[i] = EvaluateSFRD_MINI(redshifts[i], log10_turnovers_mcg[i], &sc);
+        SFRD_FACTOR = astro_params_global->F_STAR10 * cosmo_params_global->OMb * RHOcrit /
+                      astro_params_global->t_STAR / t_hubble(redshifts[i]);
+        out_sfrd[i] = SFRD_FACTOR * EvaluateSFRD(redshifts[i], &sc);
+        if (astro_options_global->USE_MINI_HALOS) {
+            SFRD_FACTOR_MINI = astro_params_global->F_STAR7_MINI * cosmo_params_global->OMb *
+                               RHOcrit / astro_params_global->t_STAR / t_hubble(redshifts[i]);
+            out_sfrd_mini[i] =
+                SFRD_FACTOR_MINI * EvaluateSFRD_MINI(redshifts[i], log10_turnovers_mcg[i], &sc);
+        }
     }
 }
 
 void get_global_Nion_z(int n_redshift, double *redshifts, double *log10_turnovers_mcg,
                        double *out_nion, double *out_nion_mini) {
-    init_ps();
-
-    double M_min = minimum_source_mass(redshifts[0], true);
-    if (matter_options_global->USE_INTERPOLATION_TABLES > 0)
-        initialiseSigmaMInterpTable(M_min, 1e20);
-
     ScalingConstants sc;
     set_scaling_constants(redshifts[0], &sc, false);
 
@@ -157,23 +141,31 @@ void get_global_Nion_z(int n_redshift, double *redshifts, double *log10_turnover
         if (redshifts[i] > z_max) z_max = redshifts[i];
     }
 
-    if (matter_options_global->USE_INTERPOLATION_TABLES > 1) {
+    double ION_EFF_FACTOR, ION_EFF_FACTOR_MINI;
+    if (source_model_is_mass_dependent(matter_options_global->SOURCE_MODEL)) {
+        ION_EFF_FACTOR = astro_params_global->F_STAR10 * astro_params_global->F_ESC10 *
+                         astro_params_global->POP2_ION;
+        ION_EFF_FACTOR_MINI = astro_params_global->F_STAR7_MINI * astro_params_global->F_ESC7_MINI *
+                              astro_params_global->POP3_ION;
+    } else {
+        // no mini-halos when SOURCE_MODE is mass independent (constant ionization efficiency)
+        ION_EFF_FACTOR = astro_params_global->HII_EFF_FACTOR;
+    }
+
+    if (uses_hmf_interpolation(matter_options_global->USE_INTERPOLATION_TABLES)) {
         initialise_Nion_Ts_spline(zpp_interp_points_SFR, z_min, z_max + 0.01, &sc);
     }
     for (i = 0; i < n_redshift; i++) {
-        out_nion[i] = EvaluateNionTs(redshifts[i], &sc);
+        out_nion[i] = ION_EFF_FACTOR * EvaluateNionTs(redshifts[i], &sc);
         if (astro_options_global->USE_MINI_HALOS)
-            out_nion_mini[i] = EvaluateNionTs_MINI(redshifts[i], log10_turnovers_mcg[i], &sc);
+            out_nion_mini[i] = ION_EFF_FACTOR_MINI *
+                               EvaluateNionTs_MINI(redshifts[i], log10_turnovers_mcg[i], &sc);
     }
 }
 
 void get_conditional_FgtrM(double redshift, double R, int n_densities, double *densities,
                            double *out_fcoll, double *out_dfcoll) {
-    init_ps();
-
     double M_min = minimum_source_mass(redshift, true);
-    if (matter_options_global->USE_INTERPOLATION_TABLES > 0)
-        initialiseSigmaMInterpTable(M_min, 1e20);
     double sigma_min = EvaluateSigma(log(M_min));
     double sigma_cond = EvaluateSigma(log(RtoM(R)));
     double growthf = dicke(redshift);
@@ -189,7 +181,7 @@ void get_conditional_FgtrM(double redshift, double R, int n_densities, double *d
         if (dens < min_dens) min_dens = dens;
         if (dens > max_dens) max_dens = dens;
     }
-    if (matter_options_global->USE_INTERPOLATION_TABLES > 1) {
+    if (uses_hmf_interpolation(matter_options_global->USE_INTERPOLATION_TABLES)) {
         initialise_FgtrM_delta_table(min_dens, max_dens + 0.01, redshift, growthf, sigma_min,
                                      sigma_cond);
     }
@@ -202,19 +194,15 @@ void get_conditional_FgtrM(double redshift, double R, int n_densities, double *d
 }
 
 void get_conditional_SFRD(double redshift, double R, int n_densities, double *densities,
-                          double *log10_mturns, double *out_sfrd, double *out_sfrd_mini) {
-    init_ps();
-
+                          double log10_mturn_mini, double *out_sfrd, double *out_sfrd_mini) {
     double M_min = minimum_source_mass(redshift, true);
-    if (matter_options_global->USE_INTERPOLATION_TABLES > 0)
-        initialiseSigmaMInterpTable(M_min, 1e20);
     double M_cond = RtoM(R);
     double sigma_cond = EvaluateSigma(log(M_cond));
     double growthf = dicke(redshift);
 
-    if (astro_options_global->INTEGRATION_METHOD_ATOMIC == 1 ||
+    if (astro_options_global->INTEGRATION_METHOD_ATOMIC == INTEGRATION_METHOD_GAUSS_LEGENDRE ||
         (astro_options_global->USE_MINI_HALOS &&
-         astro_options_global->INTEGRATION_METHOD_MINI == 1))
+         astro_options_global->INTEGRATION_METHOD_MINI == INTEGRATION_METHOD_GAUSS_LEGENDRE))
         initialise_GL(log(M_min), log(M_cond));
 
     ScalingConstants sc;
@@ -224,40 +212,42 @@ void get_conditional_SFRD(double redshift, double R, int n_densities, double *de
     double min_dens = -1;
     double max_dens = 10;
     double dens;
+    double SFRD_FACTOR = astro_params_global->F_STAR10 * cosmo_params_global->OMb * RHOcrit /
+                         astro_params_global->t_STAR / t_hubble(redshift);
+    double SFRD_FACTOR_MINI = astro_params_global->F_STAR7_MINI * cosmo_params_global->OMb *
+                              RHOcrit / astro_params_global->t_STAR / t_hubble(redshift);
+
     for (i = 0; i < n_densities; i++) {
         dens = densities[i];
         if (dens < min_dens) min_dens = dens;
         if (dens > max_dens) max_dens = dens;
     }
 
-    if (matter_options_global->USE_INTERPOLATION_TABLES > 1) {
+    if (uses_hmf_interpolation(matter_options_global->USE_INTERPOLATION_TABLES)) {
         initialise_SFRD_Conditional_table(redshift, min_dens, max_dens, M_min, M_cond, M_cond, &sc);
     }
-    for (i = 0; i < n_densities; i++)
-        out_sfrd[i] =
-            EvaluateSFRD_Conditional(densities[i], growthf, M_min, M_cond, M_cond, sigma_cond, &sc);
-    if (astro_options_global->USE_MINI_HALOS) {
-        for (i = 0; i < n_densities; i++)
-            out_sfrd_mini[i] = EvaluateSFRD_Conditional_MINI(
-                densities[i], log10_mturns[i], growthf, M_min, M_cond, M_cond, sigma_cond, &sc);
+    for (i = 0; i < n_densities; i++) {
+        out_sfrd[i] = SFRD_FACTOR * EvaluateSFRD_Conditional(densities[i], growthf, M_min, M_cond,
+                                                             M_cond, sigma_cond, &sc);
+        if (astro_options_global->USE_MINI_HALOS) {
+            out_sfrd_mini[i] = SFRD_FACTOR_MINI * EvaluateSFRD_Conditional_MINI(
+                                                      densities[i], log10_mturn_mini, growthf,
+                                                      M_min, M_cond, M_cond, sigma_cond, &sc);
+        }
     }
 }
 
 void get_conditional_Nion(double redshift, double R, int n_densities, double *densities,
-                          double *log10_mturns_acg, double *log10_mturns_mcg, double *out_nion,
+                          double log10_mturn_acg, double log10_mturn_mcg, double *out_nion,
                           double *out_nion_mini) {
-    init_ps();
-
     double M_min = minimum_source_mass(redshift, true);
-    if (matter_options_global->USE_INTERPOLATION_TABLES > 0)
-        initialiseSigmaMInterpTable(M_min, 1e20);
     double M_cond = RtoM(R);
     double sigma_cond = EvaluateSigma(log(M_cond));
     double growthf = dicke(redshift);
 
-    if (astro_options_global->INTEGRATION_METHOD_ATOMIC == 1 ||
+    if (astro_options_global->INTEGRATION_METHOD_ATOMIC == INTEGRATION_METHOD_GAUSS_LEGENDRE ||
         (astro_options_global->USE_MINI_HALOS &&
-         astro_options_global->INTEGRATION_METHOD_MINI == 1))
+         astro_options_global->INTEGRATION_METHOD_MINI == INTEGRATION_METHOD_GAUSS_LEGENDRE))
         initialise_GL(log(M_min), log(M_cond));
 
     ScalingConstants sc;
@@ -266,53 +256,58 @@ void get_conditional_Nion(double redshift, double R, int n_densities, double *de
     int i;
     double min_dens = -1;
     double max_dens = 10;
-    double min_l10mturn_acg = 10.;
-    double min_l10mturn_mcg = 10.;
-    double max_l10mturn_acg = 5.;
-    double max_l10mturn_mcg = 5.;
     double dens, l10mturn_a, l10mturn_m;
     for (i = 0; i < n_densities; i++) {
         dens = densities[i];
-        l10mturn_a = log10_mturns_acg[i];
-        l10mturn_m = log10_mturns_mcg[i];
         if (dens < min_dens) min_dens = dens;
         if (dens > max_dens) max_dens = dens;
-        if (l10mturn_a < min_l10mturn_acg) min_l10mturn_acg = l10mturn_a;
-        if (l10mturn_a > max_l10mturn_acg) max_l10mturn_acg = l10mturn_a;
-        if (l10mturn_m < min_l10mturn_mcg) min_l10mturn_mcg = l10mturn_m;
-        if (l10mturn_m > max_l10mturn_mcg) max_l10mturn_mcg = l10mturn_m;
     }
 
-    if (matter_options_global->USE_INTERPOLATION_TABLES > 1) {
+    double eps = 0.01;
+    double min_l10mturn_acg = log10_mturn_acg - eps;
+    double max_l10mturn_acg = log10_mturn_acg + eps;
+    double min_l10mturn_mcg = log10_mturn_mcg - eps;
+    double max_l10mturn_mcg = log10_mturn_mcg + eps;
+
+    double ION_EFF_FACTOR, ION_EFF_FACTOR_MINI;
+    if (source_model_is_mass_dependent(matter_options_global->SOURCE_MODEL)) {
+        ION_EFF_FACTOR = astro_params_global->F_STAR10 * astro_params_global->F_ESC10 *
+                         astro_params_global->POP2_ION;
+        ION_EFF_FACTOR_MINI = astro_params_global->F_STAR7_MINI * astro_params_global->F_ESC7_MINI *
+                              astro_params_global->POP3_ION;
+    } else {
+        // no mini-halos when SOURCE_MODE is mass independent (constant ionization efficiency)
+        ION_EFF_FACTOR = astro_params_global->HII_EFF_FACTOR;
+    }
+
+    if (uses_hmf_interpolation(matter_options_global->USE_INTERPOLATION_TABLES)) {
         initialise_Nion_Conditional_spline(redshift, min_dens, max_dens, M_min, M_cond, M_cond,
                                            min_l10mturn_acg, max_l10mturn_acg, min_l10mturn_mcg,
                                            max_l10mturn_mcg, &sc, false);
     }
     for (i = 0; i < n_densities; i++)
-        out_nion[i] = EvaluateNion_Conditional(densities[i], log10_mturns_acg[i], growthf, M_min,
-                                               M_cond, M_cond, sigma_cond, &sc, false);
+        out_nion[i] =
+            ION_EFF_FACTOR * EvaluateNion_Conditional(densities[i], log10_mturn_acg, growthf, M_min,
+                                                      M_cond, M_cond, sigma_cond, &sc, false);
     if (astro_options_global->USE_MINI_HALOS) {
         for (i = 0; i < n_densities; i++)
             out_nion_mini[i] =
-                EvaluateNion_Conditional_MINI(densities[i], log10_mturns_mcg[i], growthf, M_min,
-                                              M_cond, M_cond, sigma_cond, &sc, false);
+                ION_EFF_FACTOR_MINI * EvaluateNion_Conditional_MINI(densities[i], log10_mturn_mcg,
+                                                                    growthf, M_min, M_cond, M_cond,
+                                                                    sigma_cond, &sc, false);
     }
 }
 
 void get_conditional_Xray(double redshift, double R, int n_densities, double *densities,
-                          double *log10_mturns, double *out_xray) {
-    init_ps();
-
+                          double log10_mturn_mini, double *out_xray) {
     double M_min = minimum_source_mass(redshift, true);
-    if (matter_options_global->USE_INTERPOLATION_TABLES > 0)
-        initialiseSigmaMInterpTable(M_min, 1e20);
     double M_cond = RtoM(R);
     double sigma_cond = EvaluateSigma(log(M_cond));
     double growthf = dicke(redshift);
 
-    if (astro_options_global->INTEGRATION_METHOD_ATOMIC == 1 ||
+    if (astro_options_global->INTEGRATION_METHOD_ATOMIC == INTEGRATION_METHOD_GAUSS_LEGENDRE ||
         (astro_options_global->USE_MINI_HALOS &&
-         astro_options_global->INTEGRATION_METHOD_MINI == 1))
+         astro_options_global->INTEGRATION_METHOD_MINI == INTEGRATION_METHOD_GAUSS_LEGENDRE))
         initialise_GL(log(M_min), log(M_cond));
 
     ScalingConstants sc;
@@ -328,10 +323,13 @@ void get_conditional_Xray(double redshift, double R, int n_densities, double *de
         if (dens > max_dens) max_dens = dens;
     }
 
-    if (matter_options_global->USE_INTERPOLATION_TABLES > 1) {
+    double X_RAY_FACTOR = RHOcrit * cosmo_params_global->OMm * 1e38;
+
+    if (uses_hmf_interpolation(matter_options_global->USE_INTERPOLATION_TABLES)) {
         initialise_Xray_Conditional_table(redshift, min_dens, max_dens, M_min, M_cond, M_cond, &sc);
     }
     for (i = 0; i < n_densities; i++)
-        out_xray[i] = EvaluateXray_Conditional(densities[i], log10_mturns[i], redshift, growthf,
-                                               M_min, M_cond, M_cond, sigma_cond, &sc);
+        out_xray[i] = X_RAY_FACTOR * EvaluateXray_Conditional(densities[i], log10_mturn_mini,
+                                                              redshift, growthf, M_min, M_cond,
+                                                              M_cond, sigma_cond, &sc);
 }

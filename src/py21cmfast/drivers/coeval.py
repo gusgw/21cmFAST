@@ -78,11 +78,11 @@ class Coeval:
     brightness_temperature: BrightnessTemp = attrs.field(
         validator=attrs.validators.instance_of(BrightnessTemp)
     )
-    ts_box: TsBox = attrs.field(
+    ts_box: TsBox | None = attrs.field(
         default=None,
         validator=attrs.validators.optional(attrs.validators.instance_of(TsBox)),
     )
-    halobox: HaloBox = attrs.field(
+    halobox: HaloBox | None = attrs.field(
         default=None,
         validator=attrs.validators.optional(attrs.validators.instance_of(HaloBox)),
     )
@@ -138,16 +138,18 @@ class Coeval:
         }
 
     @classmethod
-    def get_fields(cls, ignore_structs: tuple[str] = ()) -> list[str]:
+    def get_fields(cls, ignore_structs: tuple[str, ...] = ()) -> list[str]:
         """Obtain a list of name of simulation boxes saved in the Coeval object."""
         output_structs = []
         for fld in attrs.fields(cls):
             if fld.name in ignore_structs:
                 continue
 
-            if issubclass(fld.type, OutputStruct):
-                output_structs.append(fld.type)
-            else:
+            try:
+                if issubclass(fld.type, OutputStruct):
+                    output_structs.append(fld.type)
+            except TypeError:
+                # type is not a class, could be a Union
                 args = get_args(fld.type)
                 for k in args:
                     if issubclass(k, OutputStruct):
@@ -201,6 +203,28 @@ class Coeval:
     def random_seed(self):
         """Random seed shared by all datasets."""
         return self.inputs.random_seed
+
+    def prepare_for_next_snapshot(
+        self,
+        keepset: Sequence[str] | None = None,
+        force: bool = False,
+    ):
+        """Purge intermediate computational fields to save memory.
+
+        Purges all output structs except those specified in `keep`.
+
+        Parameters
+        ----------
+        keep : list[str], optional
+            Names of structs to keep (not purge).
+        force : bool
+            Force purge even if not saved to disk.
+        """
+        keepset = set(keepset or [])
+
+        for name, struct in self.output_structs.items():
+            if name not in keepset and struct is not None:
+                struct.purge(force=force)
 
     def save(self, path: str | Path, clobber=False):
         """Save the Coeval object to disk."""
@@ -365,7 +389,22 @@ class Coeval:
             raise FileExistsError(f"The file {path} does not exist!")
 
         selfdict = attrs.fields_dict(cls)
-        type_to_name = {v.type.__name__: k for k, v in selfdict.items()}
+
+        type_to_name = {}
+        for k, v in selfdict.items():
+            # Try direct __name__ first (simple, non-generic types)
+            try:
+                if issubclass(v.type, OutputStruct):
+                    type_to_name[v.type.__name__] = k
+            except TypeError:
+                # v.type is a generic alias (e.g. TsBox | None) — check args
+                for arg in get_args(v.type):
+                    try:
+                        if issubclass(arg, OutputStruct):
+                            type_to_name[arg.__name__] = k
+                            break
+                    except TypeError:
+                        continue  # arg is itself a generic alias, skip
 
         with h5py.File(path, "r") as fl:
             if not fl.attrs.get("coeval", False):
@@ -377,10 +416,16 @@ class Coeval:
             photoncons = {k: v[...] for k, v in grp.items()}
             keys.remove("photon_nonconservation_data")
 
-            kwargs = {
-                type_to_name[k]: h5.read_output_struct(path, struct=k, safe=safe)
-                for k in keys
-            }
+            kwargs = {}
+            for k in keys:
+                if k not in type_to_name:
+                    raise ValueError(
+                        f"HDF5 group '{k}' in {path} does not correspond to any "
+                        f"known OutputStruct field on {cls.__name__}."
+                    )
+                kwargs[type_to_name[k]] = h5.read_output_struct(
+                    path, struct=k, safe=safe
+                )
             return cls(photon_nonconservation_data=photoncons, **kwargs)
 
     def __eq__(self, other):
@@ -399,7 +444,6 @@ def evolve_halos(
     initial_conditions: InitialConditions,
     cache: OutputCache,
     regenerate: bool,
-    free_cosmo_tables: bool,
     progressbar: bool = False,
 ):
     """
@@ -448,7 +492,6 @@ def evolve_halos(
         "initial_conditions": initial_conditions,
         "cache": cache,
         "regenerate": regenerate,
-        "free_cosmo_tables": free_cosmo_tables,
     }
     halos_desc = None
     with _progressbar(disable=not progressbar) as _progbar:
@@ -483,7 +526,7 @@ def evolve_halos(
 def generate_coeval(
     *,
     inputs: InputParameters | None = None,
-    out_redshifts: float | tuple[float] = (),
+    out_redshifts: float | tuple[float, ...] = (),
     regenerate: bool | None = None,
     write: CacheConfig | bool = True,
     cache: OutputCache | None = None,
@@ -565,7 +608,10 @@ def generate_coeval(
     if not out_redshifts and not inputs.node_redshifts:
         raise ValueError("out_redshifts must be given if inputs has no node redshifts")
 
-    iokw = {"regenerate": regenerate, "cache": cache, "free_cosmo_tables": False}
+    iokw = {
+        "regenerate": regenerate,
+        "cache": cache,
+    }
 
     if not hasattr(out_redshifts, "__len__"):
         out_redshifts = [out_redshifts]
@@ -608,9 +654,12 @@ def generate_coeval(
         regenerate=regenerate,
         minimum_node=first_out_node,
     )
+
     # convert node_redshift index to all_redshift index
     if idx > 0:
         idx = np.argmin(np.fabs(np.array(all_redshifts) - inputs.node_redshifts[idx]))
+
+    prev_coeval = None
 
     for _, coeval in _redshift_loop_generator(  # noqa: B020
         inputs=inputs,
@@ -628,11 +677,20 @@ def generate_coeval(
     ):
         yield coeval, coeval.redshift in out_redshifts
 
+        # Purge the previous coeval after we're done with it
+        # Note: we do not attempt to purge halo box from prev_coeval, since it used in compute_xray_source_field.
+        #       Halo boxes are ultimately purged in halobox.prepare_for_next_snapshot().
+        #       Meanwhile, unnecessary fields from initial_conditions were removed via prepare_for_perturb and prepare_for_spin_temp
+        if prev_coeval is not None and prev_coeval.redshift not in out_redshifts:
+            prev_coeval.prepare_for_next_snapshot(
+                keepset=["initial_conditions", "halobox"], force=True
+            )
+
+        prev_coeval = coeval
+
     if _photoncons_state.c_memory_allocated:
         lib.FreePhotonConsMemory()
         _photoncons_state.c_memory_allocated = False
-
-    lib.Free_cosmo_tables_global()
 
 
 def run_coeval(**kwargs) -> list[Coeval]:
@@ -814,19 +872,14 @@ def _redshift_loop_generator(
                 photon_nonconservation_data=photon_nonconservation_data,
             )
 
-            # We purge previous fields and those we no longer need
-            if prev_coeval is not None:
-                if (
-                    inputs.simulation_options.HII_DIM > 1
-                ):  # No need to purge if we have just one cell
-                    prev_coeval.perturbed_field.purge()
-                if (
-                    inputs.matter_options.lagrangian_source_grid
-                    and write.halobox
-                    and iz + 1 < len(all_redshifts)
-                ):
-                    for hbox in hbox_arr:
-                        hbox.prepare_for_next_snapshot(next_z=all_redshifts[iz + 1])
+            if (
+                prev_coeval is not None
+                and inputs.matter_options.lagrangian_source_grid
+                and write.halobox
+                and iz + 1 < len(all_redshifts)
+            ):
+                for hbox in hbox_arr:
+                    hbox.prepare_for_next_snapshot(next_z=all_redshifts[iz + 1])
 
             if this_halofield is not None:
                 this_halofield.purge()
@@ -928,7 +981,7 @@ def _get_required_redshifts_coeval(
     # Turn into a set so that exact matching user-set redshift
     # don't double-up with scrolling ones.
     if (
-        (inputs.astro_options.USE_TS_FLUCT or inputs.astro_options.INHOMO_RECO)
+        inputs.evolution_required
         and user_redshifts
         and min(inputs.node_redshifts) > min(user_redshifts)
     ):

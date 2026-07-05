@@ -165,6 +165,9 @@ class OutputStruct(ABC):
         return self._struct.cstruct
 
     def _init_arrays(self):
+        if self.dummy:
+            return
+
         for k, array in self.arrays.items():
             # Don't initialize C-based pointers or already-inited stuff, or stuff
             # that's computed on disk (if it's on disk, accessing the array should
@@ -574,7 +577,7 @@ class InitialConditions(OutputStruct):
                     "lowres_vz_2LPT": Array(shape, dtype=np.float32),
                 }
 
-        if inputs.matter_options.USE_RELATIVE_VELOCITIES:
+        if inputs.matter_options.V_CB_MODEL == "FLUCTS":
             out["lowres_vcb"] = Array(shape, dtype=np.float32)
 
         return cls(inputs=inputs, **out, **kw)
@@ -604,7 +607,7 @@ class InitialConditions(OutputStruct):
                 keep.append("hires_vy_2LPT")
                 keep.append("hires_vz_2LPT")
 
-        if self.matter_options.USE_RELATIVE_VELOCITIES:
+        if self.matter_options.V_CB_MODEL == "FLUCTS":
             keep.append("lowres_vcb")
 
         self.prepare(keep=keep, force=force)
@@ -612,7 +615,7 @@ class InitialConditions(OutputStruct):
     def prepare_for_spin_temp(self, force: bool = False):
         """Ensure ICs have all boxes required for spin_temp, and no more."""
         keep = []
-        if self.matter_options.USE_RELATIVE_VELOCITIES:
+        if self.matter_options.V_CB_MODEL == "FLUCTS":
             keep.append("lowres_vcb")
 
         if self.matter_options.lagrangian_source_grid:
@@ -679,7 +682,7 @@ class PerturbedField(OutputStructZ):
     _compat_hash = _HashType.zgrid
 
     density = _arrayfield()
-    velocity_z = _arrayfield()
+    velocity_z = _arrayfield(optional=True)
     velocity_x = _arrayfield(optional=True)
     velocity_y = _arrayfield(optional=True)
 
@@ -705,11 +708,14 @@ class PerturbedField(OutputStructZ):
 
         out = {
             "density": Array(shape, dtype=np.float32),
-            "velocity_z": Array(shape, dtype=np.float32),
         }
-        if inputs.matter_options.KEEP_3D_VELOCITIES:
-            out["velocity_x"] = Array(shape, dtype=np.float32)
-            out["velocity_y"] = Array(shape, dtype=np.float32)
+
+        # No need for velocities in a homogeneous universe!
+        if dim > 1:
+            out["velocity_z"] = Array(shape, dtype=np.float32)
+            if inputs.matter_options.KEEP_3D_VELOCITIES:
+                out["velocity_x"] = Array(shape, dtype=np.float32)
+                out["velocity_y"] = Array(shape, dtype=np.float32)
 
         return cls(inputs=inputs, redshift=redshift, **out, **kw)
 
@@ -741,7 +747,7 @@ class PerturbedField(OutputStructZ):
                     "lowres_vz_2LPT",
                 ]
 
-        if self.matter_options.USE_RELATIVE_VELOCITIES:
+        if self.matter_options.V_CB_MODEL == "FLUCTS":
             required.append("lowres_vcb")
 
         return required
@@ -758,6 +764,22 @@ class PerturbedField(OutputStructZ):
     def velocity(self):
         """The velocity of the box in the 3rd dimension (for backwards compat)."""
         return self.velocity_z  # for backwards compatibility
+
+
+@attrs.define(frozen=True, slots=True)
+class Halo:
+    """Represents a single halo from a HaloCatalog.
+
+    This class wraps individual halo data extracted from a HaloCatalog,
+    providing easy access to its properties (mass, coordinates, RNG seeds, etc.).
+    """
+
+    mass: float
+    coords: np.ndarray
+    redshift: float
+    star_rng: float | None = None
+    sfr_rng: float | None = None
+    xray_rng: float | None = None
 
 
 @attrs.define(slots=False, kw_only=True)
@@ -807,7 +829,6 @@ class HaloCatalog(OutputStructZ):
             buffer_size = get_halo_catalog_buffer_size(
                 redshift=redshift,
                 inputs=inputs,
-                free_cosmo_tables=kw.get("free_cosmo_tables", False),
             )
 
         return cls(
@@ -821,6 +842,14 @@ class HaloCatalog(OutputStructZ):
             buffer_size=buffer_size,
             **kw,
         )
+
+    def trim_to_n_halos(self) -> Self:
+        """Trim the halo catalog to have its size the same as the actual number of halos."""
+        self.buffer_size = self.n_halos
+        for name, array in self.arrays.items():
+            new_shape = (self.n_halos, *array.shape[1:])
+            new_array = array.trimmed(new_shape)
+            setattr(self, name, new_array)
 
     def get_required_input_arrays(self, input_box: OutputStruct) -> list[str]:
         """Return all input arrays required to compute this object."""
@@ -866,6 +895,28 @@ class HaloCatalog(OutputStructZ):
             descendant_halos,
         )
 
+    def __getitem__(self, index: int) -> Halo:
+        """Get a specific halo by index."""
+        if not isinstance(index, int) or index < 0 or index >= self.n_halos:
+            raise IndexError(f"Halo index {index} out of range [0, {self.n_halos})")
+        return Halo(
+            mass=float(self.halo_masses.value[index]),
+            coords=self.halo_coords.value[index].copy(),
+            redshift=self.redshift,
+            star_rng=float(self.star_rng.value[index]),
+            sfr_rng=float(self.sfr_rng.value[index]),
+            xray_rng=float(self.xray_rng.value[index]),
+        )
+
+    def __iter__(self):
+        """Iterate over halos in the catalog, yielding Halo objects."""
+        for i in range(self.n_halos):
+            yield self[i]
+
+    def __len__(self):
+        """Return the number of halos in the catalog."""
+        return self.n_halos
+
 
 @attrs.define(slots=False, kw_only=True)
 class PerturbedHaloCatalog(OutputStructZ):
@@ -896,7 +947,7 @@ class PerturbedHaloCatalog(OutputStructZ):
         cls,
         inputs: InputParameters,
         redshift: float,
-        buffer_size: float,
+        buffer_size: float | None = None,
         **kw,
     ) -> Self:
         """Create a new PerturbedHaloCatalog instance with the given inputs.
@@ -913,6 +964,16 @@ class PerturbedHaloCatalog(OutputStructZ):
         All other parameters are passed through to the :class:`PerturbedHaloCatalog`
         constructor.
         """
+        from .cfuncs import get_halo_catalog_buffer_size
+
+        if kw.get("dummy", False):
+            buffer_size = 0
+        elif buffer_size is None:
+            buffer_size = get_halo_catalog_buffer_size(
+                redshift=redshift,
+                inputs=inputs,
+            )
+
         out = {
             "halo_coords": Array((buffer_size, 3), dtype=np.float32),
             "halo_masses": Array((buffer_size,), dtype=np.float32),
@@ -922,7 +983,7 @@ class PerturbedHaloCatalog(OutputStructZ):
         }
         if inputs.astro_options.USE_TS_FLUCT:
             out["xray_emissivity"] = Array((buffer_size,), dtype=np.float32)
-        if inputs.astro_options.INHOMO_RECO:
+        if inputs.astro_options.RECOMB_MODEL != "none":
             out["fesc_sfr"] = Array((buffer_size,), dtype=np.float32)
         if inputs.astro_options.USE_MINI_HALOS:
             out["stellar_mini"] = Array((buffer_size,), dtype=np.float32)
@@ -948,7 +1009,7 @@ class PerturbedHaloCatalog(OutputStructZ):
             if self.matter_options.PERTURB_ALGORITHM == "2LPT":
                 required += [f"{k}_2LPT" for k in required]
 
-            if self.matter_options.USE_RELATIVE_VELOCITIES:
+            if self.matter_options.V_CB_MODEL == "FLUCTS":
                 required += ["lowres_vcb"]
 
         elif isinstance(input_box, TsBox):
@@ -961,6 +1022,9 @@ class PerturbedHaloCatalog(OutputStructZ):
             required += [
                 "halo_coords",
                 "halo_masses",
+                "star_rng",
+                "sfr_rng",
+                "xray_rng",
             ]
         else:
             raise ValueError(
@@ -987,6 +1051,25 @@ class PerturbedHaloCatalog(OutputStructZ):
             previous_ionize_box,
             halo_catalog,
         )
+
+    def __getitem__(self, index: int) -> Halo:
+        """Get a specific halo by index."""
+        if not isinstance(index, int) or index < 0 or index >= self.n_halos:
+            raise IndexError(f"Halo index {index} out of range [0, {self.n_halos})")
+        return Halo(
+            mass=float(self.halo_masses.value[index]),
+            coords=self.halo_coords.value[index].copy(),
+            redshift=self.redshift,
+        )
+
+    def __iter__(self):
+        """Iterate over halos in the catalog, yielding Halo objects."""
+        for i in range(self.n_halos):
+            yield self[i]
+
+    def __len__(self):
+        """Return the number of halos in the catalog."""
+        return self.n_halos
 
 
 @attrs.define(slots=False, kw_only=True)
@@ -1036,7 +1119,7 @@ class HaloBox(OutputStructZ):
         if inputs.astro_options.USE_MINI_HALOS:
             out["halo_sfr_mini"] = Array(shape, dtype=np.float32)
 
-        if inputs.astro_options.INHOMO_RECO:
+        if inputs.astro_options.RECOMB_MODEL != "none":
             out["whalo_sfr"] = Array(shape, dtype=np.float32)
 
         if inputs.astro_options.USE_TS_FLUCT:
@@ -1082,7 +1165,10 @@ class HaloBox(OutputStructZ):
             if self.matter_options.PERTURB_ALGORITHM == "2LPT":
                 required += [f"{k}_2LPT" for k in required if "_v" in k]
 
-            if self.matter_options.USE_RELATIVE_VELOCITIES:
+            if (
+                self.matter_options.V_CB_MODEL == "FLUCTS"
+                and self.astro_options.USE_MINI_HALOS
+            ):
                 required += ["lowres_vcb"]
         else:
             raise ValueError(f"{type(input_box)} is not an input required for HaloBox!")
@@ -1316,7 +1402,7 @@ class TsBox(OutputStructZ):
         required = []
         if isinstance(input_box, InitialConditions):
             if (
-                self.matter_options.USE_RELATIVE_VELOCITIES
+                self.matter_options.V_CB_MODEL == "FLUCTS"
                 and self.astro_options.USE_MINI_HALOS
             ):
                 required += ["lowres_vcb"]
@@ -1446,8 +1532,10 @@ class IonizedBox(OutputStructZ):
             out["mean_free_path"] = Array(shape, dtype=np.float32)
             out["kinetic_temperature"] = Array(shape, dtype=np.float32)
 
-        if inputs.astro_options.INHOMO_RECO:
+        if inputs.astro_options.RECOMB_MODEL == "inhomogeneous":
             out["cumulative_recombinations"] = Array(shape, dtype=np.float32)
+        elif inputs.astro_options.RECOMB_MODEL == "homogeneous":
+            out["cumulative_recombinations"] = Array((1, 1, 1), dtype=np.float32)
 
         if not inputs.matter_options.lagrangian_source_grid:
             out["unnormalised_nion"] = Array(filter_shape, dtype=np.float32)
@@ -1472,8 +1560,8 @@ class IonizedBox(OutputStructZ):
         required = []
         if isinstance(input_box, InitialConditions):
             if (
-                self.matter_options.USE_RELATIVE_VELOCITIES
-                and self.matter_options.mass_dependent_zeta
+                self.matter_options.V_CB_MODEL == "FLUCTS"
+                and self.astro_options.USE_MINI_HALOS
             ):
                 required += ["lowres_vcb"]
         elif isinstance(input_box, PerturbedField):
@@ -1484,7 +1572,7 @@ class IonizedBox(OutputStructZ):
                 required += ["J_21_LW"]
         elif isinstance(input_box, IonizedBox):
             required += ["z_reion", "ionisation_rate_G12"]
-            if self.astro_options.INHOMO_RECO:
+            if self.astro_options.RECOMB_MODEL != "none":
                 required += [
                     "cumulative_recombinations",
                 ]
@@ -1498,7 +1586,7 @@ class IonizedBox(OutputStructZ):
                 ]
         elif isinstance(input_box, HaloBox):
             required += ["n_ion"]
-            if self.astro_options.INHOMO_RECO:
+            if self.astro_options.RECOMB_MODEL != "none":
                 required += ["whalo_sfr"]
         else:
             raise ValueError(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import gc
 import inspect
 import logging
 from collections.abc import Sequence
@@ -14,16 +15,26 @@ from ..input_serialization import convert_inputs_to_dict
 from ..io import h5
 from ..io.caching import OutputCache
 from ..utils import recursive_difference
-from ..wrapper.cfuncs import (
-    broadcast_input_struct,
-    construct_fftw_wisdoms,
-    free_cosmo_tables,
-)
 from ..wrapper.inputs import InputParameters
-from ..wrapper.outputs import OutputStruct, OutputStructZ, _HashType
-from ..wrapper.photoncons import _photoncons_state
+from ..wrapper.outputs import (
+    OutputStruct,
+    OutputStructZ,
+    _HashType,
+)
 
 logger = logging.getLogger(__name__)
+
+
+@contextlib.contextmanager
+def _disable_gc_context():
+    """Context manager that disables GC for its block, restoring prior state."""
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if was_enabled:
+            gc.enable()
 
 
 def check_redshift_consistency(
@@ -170,7 +181,7 @@ class _OutputStructComputationInspect:
 
         if recurse:
             for k, v in kwargs.items():
-                if hasattr(v, "__len__") and isinstance(v[0], OutputStruct):
+                if isinstance(v, (list, tuple)) and isinstance(v[0], OutputStruct):
                     d |= {f"{k}_{i}": vv for i, vv in enumerate(v)}
 
         return d
@@ -193,7 +204,7 @@ class _OutputStructComputationInspect:
         OutputStruct that is given.
         """
         inputs = kwargs.get("inputs")
-        if inputs is not None:
+        if inputs is not None and isinstance(inputs, InputParameters):
             return inputs
 
         outputs = _OutputStructComputationInspect._get_all_output_struct_inputs(
@@ -220,15 +231,6 @@ class _OutputStructComputationInspect:
         given_inputs = kwargs.get("inputs")
         if given_inputs is not None:
             check_consistency_of_outputs_with_inputs(given_inputs, outputs.values())
-
-    def _make_wisdoms(self, use_fftw_wisdom: bool):
-        construct_fftw_wisdoms(use_fftw_wisdom=use_fftw_wisdom)
-
-    def _broadcast_inputs(self, inputs: InputParameters):
-        broadcast_input_struct(inputs=inputs)
-
-    def _free_cosmo_tables(self):
-        free_cosmo_tables()
 
     def check_output_struct_types(self, outputs: dict[str, OutputStruct]):
         """Check given OutputStruct parameters.
@@ -357,6 +359,8 @@ class _OutputStructComputationInspect:
         both needed and not initialised.
         In Future, may hold more backend state checks.
         """
+        from ..wrapper.photoncons import _photoncons_state
+
         # we need photon cons to be done before any non-IC box is computed
         if (
             inputs.astro_options.PHOTON_CONS_TYPE != "no-photoncons"
@@ -443,12 +447,10 @@ class single_field_func(_OutputStructComputationInspect):  # noqa: N801
         self.check_backend_state(inputs)
 
         cache = kwargs.pop("cache", None)
-        regen = kwargs.pop("regenerate", True)
+        regen = kwargs.pop("regenerate", cache is None)
         write = kwargs.pop("write", False)
 
         out = self._handle_read_from_cache(inputs, current_redshift, cache, regen)
-
-        free_cosmo_tables = kwargs.pop("free_cosmo_tables", True)
 
         if "inputs" in self._signature.parameters:
             # Here we set the inputs (if accepted by the function signature)
@@ -458,16 +460,8 @@ class single_field_func(_OutputStructComputationInspect):  # noqa: N801
             kwargs["inputs"] = inputs
 
         if out is None:
-            self._broadcast_inputs(inputs)
-            self._make_wisdoms(inputs.matter_options.USE_FFTW_WISDOM)
             out = self._func(**kwargs)
             self._handle_write_to_cache(cache, write, out)
-
-        # Free cosmo_tables, unless it is explicitly requested to keep their memory
-        # (useful in macro functions like run_coeval and run_lightcone, so we won't have to
-        # free and reallocate memory repeatedly)
-        if free_cosmo_tables:
-            self._free_cosmo_tables()
 
         return out
 
@@ -493,5 +487,8 @@ class high_level_func(_OutputStructComputationInspect):  # noqa: N801
             kwargs["inputs"] = inputs
 
         self.check_consistency(kwargs, outputs)
-
-        yield from self._func(**kwargs)
+        # Disable the garbage collector: when enabled, it interferes with glibc's
+        # memory recycling, causing memory fragmentation. Disabling it allows glibc
+        # to recycle memory more efficiently.
+        with _disable_gc_context():
+            yield from self._func(**kwargs)

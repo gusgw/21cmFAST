@@ -63,7 +63,7 @@ NB_MODULE(c_21cmfast, m) {
         .def(nb::init<>())
         .def_rw("USE_FFTW_WISDOM", &MatterOptions::USE_FFTW_WISDOM)
         .def_rw("HMF", &MatterOptions::HMF)
-        .def_rw("USE_RELATIVE_VELOCITIES", &MatterOptions::USE_RELATIVE_VELOCITIES)
+        .def_rw("V_CB_MODEL", &MatterOptions::V_CB_MODEL)
         .def_rw("POWER_SPECTRUM", &MatterOptions::POWER_SPECTRUM)
         .def_rw("USE_INTERPOLATION_TABLES", &MatterOptions::USE_INTERPOLATION_TABLES)
         .def_rw("PERTURB_ON_HIGH_RES", &MatterOptions::PERTURB_ON_HIGH_RES)
@@ -109,7 +109,7 @@ NB_MODULE(c_21cmfast, m) {
         .def_rw("BETA_LW", &AstroParams::BETA_LW)
         .def_rw("A_VCB", &AstroParams::A_VCB)
         .def_rw("BETA_VCB", &AstroParams::BETA_VCB)
-        .def_rw("FIXED_VAVG", &AstroParams::FIXED_VAVG)
+        .def_rw("V_CB_AVG_DEBUG", &AstroParams::V_CB_AVG_DEBUG)
         .def_rw("POP2_ION", &AstroParams::POP2_ION)
         .def_rw("POP3_ION", &AstroParams::POP3_ION)
         .def_rw("PHOTONCONS_CALIBRATION_END", &AstroParams::PHOTONCONS_CALIBRATION_END)
@@ -130,10 +130,9 @@ NB_MODULE(c_21cmfast, m) {
         .def_rw("USE_X_RAY_HEATING", &AstroOptions::USE_X_RAY_HEATING)
         .def_rw("USE_CMB_HEATING", &AstroOptions::USE_CMB_HEATING)
         .def_rw("USE_LYA_HEATING", &AstroOptions::USE_LYA_HEATING)
-        .def_rw("INHOMO_RECO", &AstroOptions::INHOMO_RECO)
+        .def_rw("RECOMB_MODEL", &AstroOptions::RECOMB_MODEL)
         .def_rw("USE_TS_FLUCT", &AstroOptions::USE_TS_FLUCT)
         .def_rw("M_MIN_in_Mass", &AstroOptions::M_MIN_in_Mass)
-        .def_rw("FIX_VCB_AVG", &AstroOptions::FIX_VCB_AVG)
         .def_rw("USE_EXP_FILTER", &AstroOptions::USE_EXP_FILTER)
         .def_rw("CELL_RECOMB", &AstroOptions::CELL_RECOMB)
         .def_rw("PHOTON_CONS_TYPE", &AstroOptions::PHOTON_CONS_TYPE)
@@ -178,6 +177,7 @@ NB_MODULE(c_21cmfast, m) {
         .def(nb::init<>())
         .def_rw("ps_norm", &CosmoTables::ps_norm)
         .def_rw("USE_SIGMA_8", &CosmoTables::USE_SIGMA_8)
+        .def_rw("V_CB_AVG", &CosmoTables::V_CB_AVG)
         .def("set_transfer_density",
              [](CosmoTables& self, Table1D* table) { self.transfer_density = table; })
         .def("set_transfer_vcb",
@@ -512,6 +512,16 @@ NB_MODULE(c_21cmfast, m) {
     // Initialisation functions needed in the wrapper
     m.def("init_ps", &init_ps);
     m.def("init_heat", &init_heat);
+    m.def("init_MHR", &init_MHR);
+    m.def("destruct_heat", &destruct_heat);
+    m.def("freeSigmaMInterpTable", &freeSigmaMInterpTable);
+    m.def("free_ps", &free_ps);
+    m.def("free_MHR", &free_MHR);
+    m.def("compute_mturns", [](float z, float J_21_LW, float vcb, float Gamma12, float z_reion) {
+        double M_turn_a, M_turn_m;
+        compute_mturns(z, J_21_LW, vcb, Gamma12, z_reion, &M_turn_a, &M_turn_m);
+        return nb::make_tuple(M_turn_a, M_turn_m);
+    });
     m.def("CreateFFTWWisdoms", &CreateFFTWWisdoms);
     m.def("Broadcast_struct_global_noastro", &Broadcast_struct_global_noastro);
     m.def("Broadcast_struct_global_all", &Broadcast_struct_global_all);
@@ -606,39 +616,36 @@ NB_MODULE(c_21cmfast, m) {
           });
 
     m.def("get_conditional_SFRD", [](double redshift, double R, nb::ndarray<double> densities,
-                                     nb::ndarray<double> log10_mturns, nb::ndarray<double> out_sfrd,
+                                     double log10_mturns_mini, nb::ndarray<double> out_sfrd,
                                      nb::ndarray<double> out_sfrd_mini) {
         size_t n_densities = densities.size();
-        if (log10_mturns.size() != n_densities || out_sfrd.size() != n_densities ||
-            out_sfrd_mini.size() != n_densities) {
+        if (out_sfrd.size() != n_densities || out_sfrd_mini.size() != n_densities) {
             throw std::runtime_error("Array sizes do not match the number of densities.");
         }
-        get_conditional_SFRD(redshift, R, n_densities, densities.data(), log10_mturns.data(),
+        get_conditional_SFRD(redshift, R, n_densities, densities.data(), log10_mturns_mini,
                              out_sfrd.data(), out_sfrd_mini.data());
     });
 
     m.def("get_conditional_Nion", [](double redshift, double R, nb::ndarray<double> densities,
-                                     nb::ndarray<double> log10_mturns_acg,
-                                     nb::ndarray<double> log10_mturns_mcg,
+                                     double log10_mturn_acg, double log10_mturn_mcg,
                                      nb::ndarray<double> out_nion,
                                      nb::ndarray<double> out_nion_mini) {
         size_t n_densities = densities.size();
-        if (log10_mturns_acg.size() != n_densities || log10_mturns_mcg.size() != n_densities ||
-            out_nion.size() != n_densities || out_nion_mini.size() != n_densities) {
+        if (out_nion.size() != n_densities || out_nion_mini.size() != n_densities) {
             throw std::runtime_error("Array sizes do not match the number of densities.");
         }
-        get_conditional_Nion(redshift, R, n_densities, densities.data(), log10_mturns_acg.data(),
-                             log10_mturns_mcg.data(), out_nion.data(), out_nion_mini.data());
+        get_conditional_Nion(redshift, R, n_densities, densities.data(), log10_mturn_acg,
+                             log10_mturn_mcg, out_nion.data(), out_nion_mini.data());
     });
 
     m.def("get_conditional_Xray",
-          [](double redshift, double R, nb::ndarray<double> densities,
-             nb::ndarray<double> log10_mturns, nb::ndarray<double> out_xray) {
+          [](double redshift, double R, nb::ndarray<double> densities, double log10_mturns_mini,
+             nb::ndarray<double> out_xray) {
               size_t n_densities = densities.size();
-              if (log10_mturns.size() != n_densities || out_xray.size() != n_densities) {
+              if (out_xray.size() != n_densities) {
                   throw std::runtime_error("Array sizes do not match the number of densities.");
               }
-              get_conditional_Xray(redshift, R, n_densities, densities.data(), log10_mturns.data(),
+              get_conditional_Xray(redshift, R, n_densities, densities.data(), log10_mturns_mini,
                                    out_xray.data());
           });
 

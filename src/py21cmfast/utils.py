@@ -58,9 +58,9 @@ def show_references(inputs: InputParameters, lightcone=True, print_to_stdout=Tru
         "https://ui.adsabs.harvard.edu/link_gateway/2011MNRAS.411..955M/doi:10.1111/j.1365-2966.2010.17731.x\n\n"
     )
 
-    if inputs.astro_options.INHOMO_RECO:
+    if inputs.astro_options.RECOMB_MODEL != "none":
         ref_string += (
-            "Inhomogeneous recombination model introduced in:\n"
+            "Recombination model introduced in:\n"
             "=============================================\n"
             "Sobacchi, E., Mesinger, A.,\n"
             "“Inhomogeneous recombinations during cosmic reionization”,\n"
@@ -106,7 +106,7 @@ def show_references(inputs: InputParameters, lightcone=True, print_to_stdout=Tru
             "no. 1, pp. 123–140, 2020. https://doi.org/10.1093/mnras/staa1131.\n\n"
         )
 
-    if inputs.matter_options.USE_RELATIVE_VELOCITIES:
+    if inputs.matter_options.V_CB_MODEL != "NONE":
         ref_string += (
             "With improvements and DM-baryon relative velocity model in:\n"
             "===========================================================\n"
@@ -144,7 +144,8 @@ def show_references(inputs: InputParameters, lightcone=True, print_to_stdout=Tru
             "========================================================\n"
             "Flitter, J., Munoz, J. B., Mesinger, A.,\n"
             '"Semi-analytical approach to Lyman-alpha multiple-scattering in 21-cm signal simulations",\n'
-            "eprint arXiv:2601.14360, 2026. https://doi.org/10.48550/arXiv.2601.14360.\n\n"
+            "Physical Review D, vol. 113, no. 10, 103552, 2026.\n"
+            "https://doi.org/10.1103/5r5v-nk5j.\n\n"
         )
 
     if print_to_stdout:

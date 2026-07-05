@@ -14,7 +14,6 @@ on:
 
 jobs:
   tests:
-    if: "!contains(github.event.pull_request.labels.*.name, 'auto-pr')"
     env:
       ENV_NAME: tests
       PYTHON: ${{ matrix.python-version }}
@@ -25,12 +24,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        python-version: ["3.11", "3.12"]
-        compiler: ["gcc", "clang"]
-        exclude:
+        include:
+          # include only unique combinations to test all the "corners" of the matrix
+          # without testing every single combination (which would be too much).
           - os: ubuntu-latest
-            compiler: "clang"
+            python-version: "3.12"
+            compiler: gcc
+          - os: ubuntu-latest
+            python-version: "3.13"
+            compiler: clang
+          - os: macos-latest
+            python-version: "3.14"
+            compiler: gcc
+          - os: macos-latest
+            python-version: "3.12"
+            compiler: clang
+
     defaults:
      run:
        # Adding -l {0} ensures conda can be found properly in each step
@@ -41,7 +50,7 @@ jobs:
           fetch-depth: 0
 
       - name: Setup Miniconda
-        uses: conda-incubator/setup-miniconda@v3
+        uses: conda-incubator/setup-miniconda@v4
         with:
           channels: conda-forge,defaults
           python-version: ${{ matrix.python-version }}
@@ -61,11 +70,11 @@ jobs:
 
       - name: Install Non-Python Dependencies
         run: |
-          conda install -y -c conda-forge fftw gsl pkg-config numba llvm-openmp
+          conda install -y -c conda-forge pip fftw gsl pkg-config numba compilers llvm-openmp
 
       - name: Install 21cmFAST
         run: |
-          LOG_LEVEL=${{ env.log_level }} pip install ".[dev]"
+          LOG_LEVEL=${{ env.log_level }} python -m pip install ".[dev]"
 
       - name: Run Unit Tests
         run: |

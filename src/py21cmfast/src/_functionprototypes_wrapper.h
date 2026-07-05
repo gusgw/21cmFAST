@@ -1,5 +1,5 @@
 /* OutputStruct COMPUTE FUNCTIONS */
-int ComputeInitialConditions(unsigned long long random_seed, InitialConditions *boxes);
+int ComputeInitialConditions(unsigned long long int random_seed, InitialConditions *boxes);
 
 int ComputePerturbedField(float redshift, InitialConditions *boxes,
                           PerturbedField *perturbed_field);
@@ -61,8 +61,9 @@ float ComputeTau(int NPoints, float *redshifts, float *global_xHI, float z_re_He
 /*-----------------------------*/
 
 /* Initialisation functions needed in the wrapper*/
-double init_ps();
+void init_ps();
 int init_heat();
+void init_MHR();
 int CreateFFTWWisdoms();
 void Broadcast_struct_global_noastro(SimulationOptions *simulation_options,
                                      MatterOptions *matter_options, CosmoParams *cosmo_params);
@@ -70,9 +71,17 @@ void Broadcast_struct_global_all(SimulationOptions *simulation_options,
                                  MatterOptions *matter_options, CosmoParams *cosmo_params,
                                  AstroParams *astro_params, AstroOptions *astro_options,
                                  CosmoTables *cosmo_tables);
-void Free_cosmo_tables_global();
 void initialiseSigmaMInterpTable(float M_Min, float M_Max);
 void initialise_GL(double lnM_Min, double lnM_Max);
+/*---------------------------*/
+
+/* Free memory routines*/
+void destruct_heat();
+void freeSigmaMInterpTable();
+void free_ps();
+void free_MHR();
+void Free_cosmo_tables_global();
+
 /*---------------------------*/
 
 /* Intergration routines */
@@ -90,12 +99,12 @@ void get_global_Nion_z(int n_redshift, double *redshifts, double *log10_turnover
 void get_conditional_FgtrM(double redshift, double R, int n_densities, double *densities,
                            double *out_fcoll, double *out_dfcoll);
 void get_conditional_SFRD(double redshift, double R, int n_densities, double *densities,
-                          double *log10_mturns, double *out_sfrd, double *out_sfrd_mini);
+                          double log10_mturns_mini, double *out_sfrd, double *out_sfrd_mini);
 void get_conditional_Nion(double redshift, double R, int n_densities, double *densities,
-                          double *log10_mturns_acg, double *log10_mturns_mcg, double *out_nion,
+                          double log10_mturn_acg, double log10_mturn_mcg, double *out_nion,
                           double *out_nion_mini);
 void get_conditional_Xray(double redshift, double R, int n_densities, double *densities,
-                          double *log10_mturns, double *out_xray);
+                          double log10_mturns_mini, double *out_xray);
 /*--------------------------------*/
 
 /* Error framework testing */
@@ -133,4 +142,6 @@ double atomic_cooling_threshold(float z);
 double unconditional_hmf(double growthf, double lnM, double z, int HMF);
 double conditional_hmf(double growthf, double lnM, double delta, double sigma, int HMF);
 double expected_nhalo(double redshift);
+void compute_mturns(float z, float J_21_LW, float vcb, float Gamma12, float z_reion,
+                    double *M_turn_a, double *M_turn_m);
 /*-----------------------*/

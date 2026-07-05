@@ -7,6 +7,11 @@
 extern "C" {
 #endif
 
+typedef int hmf_model_t;
+typedef int source_model_t;
+typedef int v_cb_model_t;
+typedef int integration_method_t;
+
 typedef struct CosmoParams {
     float SIGMA_8;
     float hlittle;
@@ -61,8 +66,8 @@ typedef struct SimulationOptions {
 
 typedef struct MatterOptions {
     bool USE_FFTW_WISDOM;
-    int HMF;
-    int USE_RELATIVE_VELOCITIES;
+    hmf_model_t HMF;
+    v_cb_model_t V_CB_MODEL;
     int POWER_SPECTRUM;
     int USE_INTERPOLATION_TABLES;
     bool PERTURB_ON_HIGH_RES;
@@ -74,7 +79,7 @@ typedef struct MatterOptions {
     int HALO_FILTER;
     bool SMOOTH_EVOLVED_DENSITY_FIELD;
 
-    int SOURCE_MODEL;
+    source_model_t SOURCE_MODEL;
     int SAMPLE_METHOD;
 } MatterOptions;
 
@@ -120,7 +125,7 @@ typedef struct AstroParams {
     double A_VCB;
     double BETA_VCB;
 
-    double FIXED_VAVG;
+    double V_CB_AVG_DEBUG;
     double POP2_ION;
     double POP3_ION;
 
@@ -142,10 +147,9 @@ typedef struct AstroOptions {
     bool USE_X_RAY_HEATING;  // X-ray Heating Flag
     bool USE_CMB_HEATING;    // CMB Heating Flag
     bool USE_LYA_HEATING;    // Lya Heating Flag
-    bool INHOMO_RECO;
+    int RECOMB_MODEL;
     bool USE_TS_FLUCT;
     bool M_MIN_in_Mass;
-    bool FIX_VCB_AVG;
     bool USE_EXP_FILTER;
     bool CELL_RECOMB;
     bool LYA_MULTIPLE_SCATTERING;
@@ -157,8 +161,8 @@ typedef struct AstroOptions {
     int HEAT_FILTER;
     bool IONISE_ENTIRE_SPHERE;
     bool AVG_BELOW_SAMPLER;
-    int INTEGRATION_METHOD_ATOMIC;
-    int INTEGRATION_METHOD_MINI;
+    integration_method_t INTEGRATION_METHOD_ATOMIC;
+    integration_method_t INTEGRATION_METHOD_MINI;
 } AstroOptions;
 
 typedef struct ConfigSettings {
@@ -179,7 +183,92 @@ typedef struct CosmoTables {
     bool USE_SIGMA_8;
     Table1D *transfer_density;
     Table1D *transfer_vcb;
+    double V_CB_AVG;
 } CosmoTables;
+
+/* Enum-style option values from src/py21cmfast/wrapper/inputs.py */
+#define HMF_PS 0
+#define HMF_ST 1
+#define HMF_WATSON 2
+#define HMF_WATSON_Z 3
+#define HMF_DELOS 4
+
+#define POWER_SPECTRUM_EH 0
+#define POWER_SPECTRUM_BBKS 1
+#define POWER_SPECTRUM_EFSTATHIOU 2
+#define POWER_SPECTRUM_PEEBLES 3
+#define POWER_SPECTRUM_WHITE 4
+#define POWER_SPECTRUM_CLASS 5
+
+#define INTERPOLATION_NO 0
+#define INTERPOLATION_SIGMA 1
+#define INTERPOLATION_HMF 2
+
+#define SAMPLE_MASS_LIMITED 0
+#define SAMPLE_NUMBER_LIMITED 1
+#define SAMPLE_PARTITION 2
+#define SAMPLE_BINARY_SPLIT 3
+
+#define FILTER_TOPHAT 0
+#define FILTER_SHARP_K 1
+#define FILTER_GAUSSIAN 2
+
+#define PERTURB_ALGORITHM_LINEAR 0
+#define PERTURB_ALGORITHM_ZELDOVICH 1
+#define PERTURB_ALGORITHM_2LPT 2
+
+#define SOURCE_MODEL_CONST_ION_EFF 0
+#define SOURCE_MODEL_E_INTEGRAL 1
+#define SOURCE_MODEL_L_INTEGRAL 2
+#define SOURCE_MODEL_DEXM_ESF 3
+#define SOURCE_MODEL_CHMF_SAMPLER 4
+
+#define PHOTON_CONS_NONE 0
+#define PHOTON_CONS_Z 1
+#define PHOTON_CONS_ALPHA 2
+#define PHOTON_CONS_F 3
+
+#define INTEGRATION_METHOD_GSL_QAG 0
+#define INTEGRATION_METHOD_GAUSS_LEGENDRE 1
+#define INTEGRATION_METHOD_GAMMA_APPROX 2
+
+#define RECOMB_MODEL_NO 0
+#define RECOMB_MODEL_HOMOGENEOUS 1
+#define RECOMB_MODEL_INHOMOGENEOUS 2
+
+#define V_CB_MODEL_NO 0
+#define V_CB_MODEL_AVG_AUTO 1
+#define V_CB_MODEL_FLUCTS 2
+#define V_CB_MODEL_AVG_DEBUG 3
+
+static inline bool source_model_is_mass_dependent(int source_model) {
+    return source_model != SOURCE_MODEL_CONST_ION_EFF;
+}
+
+static inline bool source_model_uses_eulerian_grids(int source_model) {
+    return (source_model == SOURCE_MODEL_E_INTEGRAL || source_model == SOURCE_MODEL_CONST_ION_EFF);
+}
+
+static inline bool source_model_uses_lagrangian_grids(int source_model) {
+    return !source_model_uses_eulerian_grids(source_model);
+}
+
+static inline bool source_model_uses_sampled_halos(int source_model) {
+    return (source_model_uses_lagrangian_grids(source_model) &&
+            source_model != SOURCE_MODEL_L_INTEGRAL);
+}
+
+static inline bool uses_interpolation_tables(int interpolation_mode) {
+    return interpolation_mode != INTERPOLATION_NO;
+}
+
+static inline bool uses_hmf_interpolation(int interpolation_mode) {
+    return interpolation_mode == INTERPOLATION_HMF;
+}
+
+static inline bool uses_v_cb(int v_cb_model) { return v_cb_model != V_CB_MODEL_NO; }
+
+static inline bool uses_recombination(int recomb_model) { return recomb_model != RECOMB_MODEL_NO; }
 
 void Broadcast_struct_global_all(SimulationOptions *simulation_options,
                                  MatterOptions *matter_options, CosmoParams *cosmo_params,

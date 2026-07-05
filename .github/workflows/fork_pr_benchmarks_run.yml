@@ -21,15 +21,15 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Setup Miniconda
-        uses: conda-incubator/setup-miniconda@v3
+        uses: conda-incubator/setup-miniconda@v4
         with:
             channels: conda-forge,defaults
-            python-version: 3.11
+            python-version: 3.12
             channel-priority: true
 
       - name: Install Non-Python Dependencies
         run: |
-          conda install -y -c conda-forge fftw gsl pkg-config numba llvm-openmp
+          conda install -y -c conda-forge pip fftw gsl pkg-config numba compilers llvm-openmp
 
       - name: Install 21cmFAST
         run: |

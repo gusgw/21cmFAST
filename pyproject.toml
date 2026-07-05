@@ -129,7 +129,7 @@ markers = [
 
 [tool.ruff]
 line-length = 88
-target-version = "py311"
+target-version = "py312"
 exclude = [
   "*.ipynb",  # include these later
   "devel/filter_valgrind.py",
@@ -215,3 +215,8 @@ property-decorators = [
 ]
 [tool.ruff.lint.mccabe]
 max-complexity = 20
+
+[dependency-groups]
+dev = [
+    "ipython>=9.12.0",
+]

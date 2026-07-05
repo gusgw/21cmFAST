@@ -191,7 +191,7 @@ double asymptotic_2F3(double kR, double alpha, double beta) {
     // as given in
     // https://functions.wolfram.com/HypergeometricFunctions/Hypergeometric2F3/06/02/03/01/0003/. In
     // our case, z=-kR^2/4 and the parameters of the hypergeometric function are given below
-    // (see also Eq. D8 in arxiv: 2601.14360)
+    // (see also Eq. E8 in arxiv: 2601.14360)
     double a1 = (2. + alpha) / 2.;
     double a2 = (3. + alpha) / 2.;
     double b1 = 5. / 2.;
@@ -257,7 +257,7 @@ double hyper_2F3(double kR, double alpha, double beta) {
         return 3.0 / (pow(kR, 3)) * (sin(kR) - cos(kR) * kR);
     }
     // For a small argument, we compute the hypergeometric function through power-law expansion
-    // This is Eq. (D7) in arxiv: 2601.14360
+    // This is Eq. (E7) in arxiv: 2601.14360
     if (kR < 30.) {
         int n;
         int max_terms = 1000;
@@ -330,7 +330,7 @@ void filter_box_cpu(fftwf_complex *box, int box_dim[3], int filter_type, float R
     {
         int n_x, n_z, n_y;
         float k_x, k_y, k_z, k_mag_sq, kR;
-        unsigned long long grid_index;
+        index_huge grid_index;
 #pragma omp for
         for (n_x = 0; n_x < box_dim[0]; n_x++) {
             if (n_x > (box_dim[0] / 2)) {
@@ -408,7 +408,7 @@ void filter_box(fftwf_complex *box, int box_dim[3], int filter_type, float R, fl
 int test_filter_cpu(float *input_box, double R, double R_param, double R_star, int filter_flag,
                     double *result) {
     int i, j, k;
-    unsigned long long int ii, jj;
+    index_huge ii, jj;
     int box_dim[3] = {
         simulation_options_global->HII_DIM, simulation_options_global->HII_DIM,
         simulation_options_global->NON_CUBIC_FACTOR * simulation_options_global->HII_DIM};
