@@ -297,9 +297,12 @@ def compute_luminosity_function(
         redshifts, inputs.node_redshifts[::-1], mturnovers_mini_global[::-1]
     )
 
-    lfunc = np.zeros(len(redshifts) * nbins)
-    Muvfunc = np.zeros(len(redshifts) * nbins)
-    Mhfunc = np.zeros(len(redshifts) * nbins)
+    # Allocated 2-D as (n_redshifts, nbins); the nanobind ComputeLF wrapper
+    # validates these shapes (upstream's CFFI code allocates flat and
+    # reshapes -- the layout in memory is identical).
+    lfunc = np.zeros((len(redshifts), nbins))
+    Muvfunc = np.zeros((len(redshifts), nbins))
+    Mhfunc = np.zeros((len(redshifts), nbins))
 
     lfunc_MINI = np.zeros((len(redshifts), nbins))
     Muvfunc_MINI = np.zeros((len(redshifts), nbins))
