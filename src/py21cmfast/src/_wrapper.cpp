@@ -510,6 +510,9 @@ NB_MODULE(c_21cmfast, m) {
           });
 
     // Initialisation functions needed in the wrapper
+    // Compile-time CUDA availability flag (set by meson via -DUSE_CUDA)
+    m.attr("USE_CUDA") = static_cast<bool>(USE_CUDA);
+
     m.def("init_ps", &init_ps);
     m.def("init_heat", &init_heat);
     m.def("init_MHR", &init_MHR);

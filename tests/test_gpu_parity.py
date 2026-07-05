@@ -26,7 +26,7 @@ def _check_cuda_available():
         # Check if the library was compiled with CUDA support
         import py21cmfast.c_21cmfast as lib
 
-        return hasattr(lib, "cuda_hello_world")
+        return bool(getattr(lib, "USE_CUDA", False))
     except (ImportError, AttributeError):
         return False
 
@@ -201,16 +201,11 @@ class TestGPUParity:
 class TestGPUSpecificFeatures:
     """Tests for GPU-specific functionality."""
 
-    def test_cuda_hello_world(self):
-        """Test that CUDA hello world function works (if available)."""
-        if not _check_cuda_available():
-            pytest.skip("CUDA not available in compiled library")
-
+    def test_cuda_flag_exposed(self):
+        """The compiled library must expose its compile-time CUDA setting."""
         import py21cmfast.c_21cmfast as lib
 
-        # Just verify it doesn't crash
-        result = lib.cuda_hello_world()
-        assert result == 0
+        assert isinstance(lib.USE_CUDA, bool)
 
 
 class TestGPUCPUComparison:

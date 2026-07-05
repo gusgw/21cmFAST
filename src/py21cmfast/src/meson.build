@@ -46,7 +46,6 @@ cuda_source_files = files([
   'MapMass_gpu.cu',
   'InitialConditions_gpu.cu',
   'test_Stochasticity.cu',
-  'cuda_hello_world.cu',
 ])
 
 # C++ wrapper file
