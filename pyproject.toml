@@ -6,8 +6,7 @@ license-files = ["LICENSE"]
 description="A semi-numerical cosmological simulation code for the 21cm signal"
 authors=[ {name = "The 21cmFAST coredev team" ,email = "21cmfast.coredev@gmail.com"}]
 readme= {file = "README.rst", content-type = "text/x-rst" }
-include_package_data=true
-requires-python=">=3.12"
+requires-python=">=3.11"
 classifiers=[
     # complete classifier list: http://pypi.python.org/pypi?%3Aaction=list_classifiers
     "Development Status :: 5 - Production/Stable",
@@ -16,6 +15,7 @@ classifiers=[
     "Operating System :: POSIX",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
