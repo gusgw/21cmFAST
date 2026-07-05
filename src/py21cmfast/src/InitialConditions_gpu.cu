@@ -1,17 +1,10 @@
 /*
-    InitialConditions_gpu.cu -- GPU-accelerated initial conditions computation
+    InitialConditions_gpu.cu -- GPU-accelerated initial conditions computation.
 
-    This file implements GPU kernels for computing initial conditions.
-
-    Phase 1 Implementation:
-    - CPU generates random numbers (GSL) for bit-for-bit reproducibility
-    - CPU FFTW for FFT operations
-    - GPU handles: velocity field computation, complex conjugate adjustment, subsampling
-
-    Phase 2a Implementation:
-    - CPU generates random numbers (GSL) for bit-for-bit reproducibility
-    - cuFFT for FFT operations (data stays on GPU)
-    - GPU handles: velocity field computation, complex conjugate adjustment, subsampling
+    Random numbers are generated on the CPU (GSL) so that a given seed
+    produces bit-for-bit identical initial conditions on CPU and GPU;
+    cuFFT performs the FFTs and the velocity-field computation, complex
+    conjugate adjustment and subsampling all run on the device.
 */
 
 #include <stdlib.h>

@@ -11,36 +11,7 @@ from .exceptions import _process_exitcode
 logger = logging.getLogger(__name__)
 
 
-ctype2dtype = {}
-
-# Integer types
-for prefix in ("int", "uint"):
-    for log_bytes in range(4):
-        ctype = f"{prefix}{8 * 2**log_bytes:d}_t"
-        dtype = f"{prefix[0]}{2**log_bytes:d}"
-        ctype2dtype[ctype] = np.dtype(dtype)
-
-# Floating point types
-ctype2dtype["float"] = np.dtype("f4")
-ctype2dtype["double"] = np.dtype("f8")
-ctype2dtype["int"] = np.dtype("i4")
-
-
-def asarray(ptr, shape):
-    """Get the canonical C type of the elements of ptr as a string."""
-    ctype = type(ptr).__name__  # TODO: check
-
-    if ctype not in ctype2dtype:
-        raise RuntimeError(
-            f"Cannot create an array for element type: {ctype}. Can do {list(ctype2dtype.values())}."
-        )
-
-    array = np.frombuffer(ptr, ctype2dtype[ctype])  # TODO: check
-    array.shape = shape
-    return array
-
-
-def _nb_initialise_return_value(arg_string, out_shape=(1,)):
+def _nanobind_initialise_return_value(arg_string, out_shape=(1,)):
     """Return a zero-initialised object of the correct type given a nanobind signature.
 
     Currently only works with wrapped structures or numpy arrays.
@@ -73,7 +44,7 @@ def _call_c_simple(fnc, *args):
         cdata.split("(")[-1].split(")")[0].split(",")[-2].replace("arg: ", "").strip()
     )
     # NOTE: This uses the default return size == 1 for arrays
-    result = _nb_initialise_return_value(signature_string)
+    result = _nanobind_initialise_return_value(signature_string)
     status = fnc(*args, result)
     _process_exitcode(status, fnc, args)
     return result
