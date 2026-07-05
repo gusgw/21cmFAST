@@ -34,9 +34,11 @@ void copyTablesToDevice(RGTable1D h_Nhalo_table, RGTable1D h_Mcoll_table, RGTabl
     // get a copy of the Nhalo table
     RGTable1D h_Nhalo_table_to_device = h_Nhalo_table;
     if (h_Nhalo_table.n_bin > device_n_max){
-        // double *d_Nhalo_yarr;
-        // todo: declare device yarr (not using constant)
-        return;
+        // TODO: allocate a global-memory y_arr for tables larger than the
+        // __constant__ buffer instead of failing here.
+        printf("GPU interp-table error: Nhalo table n_bin=%d exceeds device_n_max=%d\n",
+               h_Nhalo_table.n_bin, device_n_max);
+        exit(EXIT_FAILURE);
     }
     else{
         CALL_CUDA(cudaMemcpyToSymbol(d_Nhalo_yarr, h_Nhalo_table.y_arr, size_Nhalo_yarr, 0, cudaMemcpyHostToDevice));
@@ -155,7 +157,10 @@ __device__ double EvaluateNhalo(double condition, double growthf, double lnMmin,
 {
     if (d_matter_options.USE_INTERPOLATION_TABLES)
         return EvaluateRGTable1D(condition, &d_Nhalo_table);
-    // todo: implement Nhalo_Conditional
+    // TODO: implement the direct (non-tabulated) conditional integrals on
+    // the device: Nhalo_Conditional, Mcoll_Conditional and the inverse-CMF
+    // sampling table. Until then USE_INTERPOLATION_TABLES is required for
+    // the GPU halo-sampling path.
     return 0;
 }
 

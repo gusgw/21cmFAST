@@ -16,6 +16,9 @@ __device__ double sheth_delc_fixed(double del, double sig)
 // Get the relevant excursion set barrier density given the user-specified HMF
 __device__ double get_delta_crit(int HMF, double sigma, double growthf)
 {
+    // TODO: missing other HMFs — only HMF_DELOS (4) and HMF_ST (1) have
+    // device implementations; HMF_PS, HMF_WATSON and HMF_WATSON_Z fall
+    // through to the spherical-collapse value below.
     if (HMF == 4)
         return d_delta_c_delos;
     if (HMF == 1)

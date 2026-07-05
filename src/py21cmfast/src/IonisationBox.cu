@@ -210,7 +210,7 @@ void calculate_fcoll_grid_gpu(
   double f_coll_grid_total = thrust::reduce(
       d_Fcoll_ptr, d_Fcoll_ptr + hii_tot_num_pixels, 0., thrust::plus<float>());
   *f_coll_grid_mean = f_coll_grid_total / (double)hii_tot_num_pixels;
-  LOG_INFO("Fcoll sum reduced to single value by thrust::reduce operation.");
+  LOG_DEBUG("Fcoll sum reduced to single value by thrust::reduce operation.");
 
   // Copy results from device to host
   // BUG #3 FIX: Copy d_Fcoll to box->unnormalised_nion (not box->Fcoll which doesn't exist)

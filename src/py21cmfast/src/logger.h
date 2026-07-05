@@ -48,9 +48,6 @@
 #include <time.h>
 #include <unistd.h>
 
-// === auxiliary functions
-// static inline char *timenow();
-
 #define _FILE strrchr(__FILE__, '/') ? strrchr(__FILE__, '/') + 1 : __FILE__
 
 #define NO_LOG 0x00

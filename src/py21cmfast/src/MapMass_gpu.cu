@@ -120,6 +120,9 @@ __global__ void perturb_density_field_kernel(
             pos_z += (double)vel_z * vdf_z;
         }
         else {
+            // TODO: refactor to share resample_index()/wrap_coord() with the
+            // CPU implementation (MapMass.c) instead of duplicating the
+            // arithmetic here as device code.
             // Match CPU resample_index exactly: idx_out = (int)(idx_in * dim_ratio + 0.5)
             HII_i = (int)(i * dim_ratio_vel + 0.5);
             HII_j = (int)(j * dim_ratio_vel + 0.5);

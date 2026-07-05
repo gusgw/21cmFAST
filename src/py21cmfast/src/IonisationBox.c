@@ -569,6 +569,8 @@ double set_fully_neutral_box(IonizedBox *box, TsBox *spin_temp, PerturbedField *
 //  (copy,filter,transform), (copy,filter,transform), (copy,filter,transform)...
 //   if the first is faster, consider reordering prepare_filter_grids() in the same way
 //   if the second is faster, make a function to do this for one grid
+// TODO: port copy_filter_transform to the GPU (cuFFT + device filtering),
+// so the per-radius filtering joins the table evaluation on the device.
 void copy_filter_transform(struct FilteredGrids *fg_struct, struct IonBoxConstants *consts,
                            struct RadiusSpec rspec) {
     int box_dim[3] = {simulation_options_global->HII_DIM, simulation_options_global->HII_DIM,

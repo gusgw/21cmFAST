@@ -186,7 +186,8 @@ void filter_box_gpu(fftwf_complex *box, int box_dim[3], int filter_type, float R
     // d_box must be cast to cuFloatComplex (from fftwf_complex) for CUDA
     filter_box_kernel<<<numBlocks, threadsPerBlock>>>(reinterpret_cast<cuFloatComplex *>(d_box), num_pixels, dimension, midpoint, midpoint_para, delta_k, R, R_param, R_const, filter_type);
 
-    // // Only use during development!
+    // Synchronise so any asynchronous kernel-launch failure is reported
+    // here rather than at a later, unrelated CUDA call.
     err = cudaDeviceSynchronize();
     CATCH_CUDA_ERROR(err);
 

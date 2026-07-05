@@ -1034,7 +1034,12 @@ void calculate_sfrd_from_grid(int R_ct, float *dens_R_grid, float *Mcrit_R_grid,
     // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
     // If GPU is to be used and flags are ideal, call GPU version of reduction
     bool use_cuda = USE_CUDA;  // GPU enabled based on compile-time flag
-    if (use_cuda && matter_options_global->SOURCE_MODEL == 1 &&
+    if (use_cuda && astro_options_global->USE_MINI_HALOS) {
+        // The GPU SFRD reduction does not support mini-halo source models yet;
+        // warn once per call site so users know the CPU path is being used.
+        LOG_WARNING("GPU SFRD path does not support USE_MINI_HALOS; using CPU path.");
+    }
+    if (use_cuda && matter_options_global->SOURCE_MODEL == SOURCE_MODEL_E_INTEGRAL &&
         matter_options_global->USE_INTERPOLATION_TABLES && !astro_options_global->USE_MINI_HALOS) {
 #if USE_CUDA
         RGTable1D_f *SFRD_conditional_table = get_SFRD_conditional_table();
@@ -1877,7 +1882,7 @@ void ts_main(float redshift, float prev_redshift, float perturbed_field_redshift
         free_global_tables();
 
         // R==0 part
-        if (true) {
+        {
 #pragma omp parallel private(box_ct)
             {
                 double curr_delta;
@@ -2003,7 +2008,7 @@ void ts_main(float redshift, float prev_redshift, float perturbed_field_redshift
                 }
             }
 
-        }  // End of if (true) block for R==0 section
+        }  // End of R==0 section
 
     }  // End of if (!NO_LIGHT) block
 
