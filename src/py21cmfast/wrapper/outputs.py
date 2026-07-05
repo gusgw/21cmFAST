@@ -26,7 +26,6 @@ import attrs
 import numpy as np
 from astropy import units as u
 from astropy.cosmology import z_at_value
-from bidict import bidict
 
 import py21cmfast.c_21cmfast as lib
 
@@ -79,7 +78,6 @@ class OutputStruct(ABC):
     _c_compute_function = None
     _compat_hash = _HashType.full
 
-    _TYPEMAP = bidict({"float32": "float *", "float64": "double *", "int32": "int *"})
 
     inputs: InputParameters = attrs.field(
         validator=attrs.validators.instance_of(InputParameters)

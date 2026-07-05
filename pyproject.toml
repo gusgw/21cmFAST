@@ -4,18 +4,10 @@ dynamic = ["version"]
 license="MIT"
 license-files = ["LICENSE"]
 description="A semi-numerical cosmological simulation code for the 21cm signal"
-# long_description="%s\n%s"
-# % (
-#     re.compile("^.. start-badges.*^.. end-badges", re.M | re.S).sub(
-#         "", _read("README.rst")
-#     ),
-#     re.sub(":[a-z]+:`~?(.*?)`", r"``\1``", _read("CHANGELOG.rst")),
-# )
-# long_description_content_type="text/x-rst"
 authors=[ {name = "The 21cmFAST coredev team" ,email = "21cmfast.coredev@gmail.com"}]
 readme= {file = "README.rst", content-type = "text/x-rst" }
 include_package_data=true
-requires-python=">=3.10"
+requires-python=">=3.12"
 classifiers=[
     # complete classifier list: http://pypi.python.org/pypi?%3Aaction=list_classifiers
     "Development Status :: 5 - Production/Stable",
@@ -24,9 +16,9 @@ classifiers=[
     "Operating System :: POSIX",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: Implementation :: CPython",
 ]
 keywords=["Epoch of Reionization", "Cosmology"]
@@ -38,7 +30,6 @@ dependencies=[
         "astropy>=2.0",
         "h5py>=2.8.0",
         "matplotlib",
-        "bidict",
         "cosmotile>=0.2.5",
         "attrs",
         "tqdm",
@@ -47,9 +38,6 @@ dependencies=[
         "tomlkit",
         "hmf",
 ]
-
-# [tool.setuptools.packages.find]
-# where = ["src/py21cmfast"]
 
 [project.optional-dependencies]
 tests = [
@@ -101,10 +89,10 @@ dev = [
 # UPDATE THESE
 [project.urls]
 Homepage="https://github.com/21cmFAST/21cmFAST"
-Documentation="https://github.com/21cmFAST/21cmFAST"
+Documentation="https://21cmfast.readthedocs.io/"
 Repository="https://github.com/21cmFAST/21cmFAST"
-Issues="https://github.com/21cmFAST/21cmFAST"
-Changelog="https://github.com/21cmFAST/21cmFAST"
+Issues="https://github.com/21cmFAST/21cmFAST/issues"
+Changelog="https://github.com/21cmFAST/21cmFAST/releases"
 
 [project.scripts]
 21cmfast = "py21cmfast.cli:main"
@@ -118,7 +106,7 @@ setup = ["-Dbuildtype=release", "-Dcpp_args=['-O3']", "-Dc_args=['-O3']"]
 
 [tool.setuptools_scm]
 version_file = "src/py21cmfast/_version.py"
-fallback_version = "4.0.0b1"
+fallback_version = "4.2.0"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
