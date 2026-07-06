@@ -172,11 +172,19 @@ double transfer_function_CLASS(double k, int flag_int, int flag_dv) {
 
         return 0;
     } else if (flag_int == -1) {
+        // NULL the static pointers after freeing so a repeated free (e.g.
+        // after an interrupted initialisation) cannot double-free, and free
+        // the vcb spline whenever it exists rather than trusting the
+        // *current* V_CB_MODEL, which may differ from the one at allocation.
         gsl_spline_free(spline_density);
         gsl_interp_accel_free(acc_density);
-        if (matter_options_global->V_CB_MODEL == V_CB_MODEL_FLUCTS) {
+        spline_density = NULL;
+        acc_density = NULL;
+        if (spline_vcb != NULL) {
             gsl_spline_free(spline_vcb);
             gsl_interp_accel_free(acc_vcb);
+            spline_vcb = NULL;
+            acc_vcb = NULL;
         }
         return 0;
     }
