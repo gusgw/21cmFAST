@@ -224,7 +224,7 @@ class TestGPUCPUComparison:
         inputs = p21c.InputParameters(
             simulation_options=p21c.SimulationOptions(HII_DIM=32, DIM=64, BOX_LEN=50),
             cosmo_params=p21c.CosmoParams(),
-            matter_options=p21c.MatterOptions(USE_HALO_FIELD=False, HALO_STOCHASTICITY=False),
+            matter_options=p21c.MatterOptions(SOURCE_MODEL="E-INTEGRAL"),
             astro_options=p21c.AstroOptions(USE_EXP_FILTER=False, USE_UPPER_STELLAR_TURNOVER=False),
             astro_params=p21c.AstroParams(),
             random_seed=42,
