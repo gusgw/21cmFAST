@@ -512,7 +512,9 @@ extern "C" int ComputeInitialConditions_gpu(unsigned long long random_seed, Init
 
         f_pixel_factor = simulation_options_global->DIM / (float)simulation_options_global->HII_DIM;
 
-        init_ps();
+        // NOTE: the power spectrum is initialised by the Python-side global
+        // state manager before this function is called; do not init_ps() or
+        // free_ps() here (the CPU path was changed the same way upstream).
 
         // Check if the input hires density box is non-zero (user provided initial_density)
         bool non_zero_input = false;
@@ -1399,7 +1401,6 @@ extern "C" int ComputeInitialConditions_gpu(unsigned long long random_seed, Init
         fftwf_free(HIRES_box);
         fftwf_free(HIRES_box_saved);
 
-        free_ps();
         free_rng_threads(r);
 
         LOG_DEBUG("ComputeInitialConditions_gpu: Complete");
