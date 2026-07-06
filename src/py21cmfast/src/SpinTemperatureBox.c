@@ -1032,7 +1032,10 @@ void calculate_sfrd_from_grid(int R_ct, float *dens_R_grid, float *Mcrit_R_grid,
     }
 
     // --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-    // If GPU is to be used and flags are ideal, call GPU version of reduction
+    // If GPU is to be used and flags are ideal, call GPU version of reduction.
+    // The GPU path reads SFRD_conditional_table, which is only initialised in
+    // hmf-interpolation mode; with sigma-only interpolation the table is not
+    // allocated and reading it would segfault.
     bool use_cuda = USE_CUDA;  // GPU enabled based on compile-time flag
     if (use_cuda && astro_options_global->USE_MINI_HALOS) {
         // The GPU SFRD reduction does not support mini-halo source models yet;
@@ -1040,7 +1043,8 @@ void calculate_sfrd_from_grid(int R_ct, float *dens_R_grid, float *Mcrit_R_grid,
         LOG_WARNING("GPU SFRD path does not support USE_MINI_HALOS; using CPU path.");
     }
     if (use_cuda && matter_options_global->SOURCE_MODEL == SOURCE_MODEL_E_INTEGRAL &&
-        matter_options_global->USE_INTERPOLATION_TABLES && !astro_options_global->USE_MINI_HALOS) {
+        uses_hmf_interpolation(matter_options_global->USE_INTERPOLATION_TABLES) &&
+        !astro_options_global->USE_MINI_HALOS) {
 #if USE_CUDA
         RGTable1D_f *SFRD_conditional_table = get_SFRD_conditional_table();
         ave_sfrd_buf =
