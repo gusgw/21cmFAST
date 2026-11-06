@@ -1,5 +1,8 @@
 // Re-write of find_HII_bubbles.c for being accessible within the MCMC
 #include "IonisationBox.h"
+#if USE_CUDA
+#include "IonisationBox_gpu.h"
+#endif
 
 #include <complex.h>
 #include <fftw3.h>

@@ -1,5 +1,5 @@
-#ifndef _IONBOX_H
-#define _IONBOX_H
+#ifndef _IONBOX_GPU_H
+#define _IONBOX_GPU_H
 
 #include <complex.h>
 #include <fftw3.h>
