@@ -85,7 +85,7 @@ class StructWrapper:
 
         try:
             setter = getattr(self.cstruct, "set_" + name)
-            setter(array.value)
+            setter(array._value)
         except AttributeError as e:
             raise TypeError(
                 f"Error setting {name} on {self.__class__.__name__}, no setter found"
