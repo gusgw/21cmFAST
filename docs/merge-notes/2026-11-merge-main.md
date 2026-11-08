@@ -22,6 +22,7 @@ kernel, the GPU build runs upstream's CPU code for that stage and says so in the
 | `Relink GPU-side callers to upstream's renamed tables and fields` | compile fixes in code our line added |
 | `Log when the GPU build runs ionisation and Ts SFRD on the CPU` | the two GPU fall-backs |
 | `Catch FFT errors in test_filter_gpu as test_filter does` | the GPU twin of an upstream error-handling change |
+| `Log when the GPU build runs the multiple-scattering filter on the CPU` | a log line for the one GPU fall-back that had none |
 
 ## Conflicts and their resolution
 
@@ -310,3 +311,84 @@ Every difference is explained:
   C-0e2a63ed (max |SL - MS| 2.0e-3, 3.3e-4, 6.6e-4, 3.6e-4 and 2.0e-4 against atol 1e-4).
 
 `test/check-venv.sh --venv C-0e2a63ed`: bindings PASS, first-ts PASS.
+
+## The GPU build and its checks (2026-11-08)
+
+The CUDA build needed no further source changes: the relinking in `66b561a5` and the wrapper of
+`e3c2a47c` were enough. One commit was added, `b885a8e7`, which makes `filter_box_gpu` log a warning
+the first time in a process that it hands filter type 5 (multiple scattering) to the CPU, as the
+two other fall-backs already do. No harness template uses that filter.
+
+**Build.** `build/build.sh --tree new-b885a8e7 --flavour G --jobs 4` and `--flavour C`: both
+`BUILD AND VERIFICATION PASSED` (Python 3.12.15, with the same stand-in `grep` as for C-0e2a63ed).
+The G build has exactly one device-linked image, for sm_120, containing all 48 kernels, and
+`BINDINGS: PASS (0 known gaps)`. Its import smoke test lists 4 of 8 CUDA entry points as compiled
+in and reached (`filter_box_gpu`, `ComputeInitialConditions_gpu`, `calculate_sfrd_from_grid_gpu`,
+`init_ionbox_gpu_data`); the last two have no caller on this line (section "GPU stages that now run
+on the CPU").
+
+**Which GPU code runs.** Still on the GPU: initial conditions without relative velocities, the mass
+mapping of the perturbed field, filter types 0 to 4, and halo sampling with curand. On the CPU, with
+a warning once per process: the ionisation collapsed fraction, the spin-temperature SFRD stage, and
+filter type 5. The sweep's GPU logs show the warnings where expected (for example both in
+latest and park19, only the ionisation one in simple, none in Munoz21, which uses minihalos, and
+none in latest-discrete, whose source model is the sampler). Upstream's changes to the code the
+kernels copy from were checked by reading: the filters 0 to 4, `move_grid_masses`, the
+initial-conditions code (apart from named filter constants and removed FFTW clean-up calls) and the
+inverse-CMF sampling table are unchanged; the conditional collapsed-fraction table the device calls
+`Mcoll` is upstream's `Fcoll` table with the same contents; only the `Nhalo` table changed units,
+and nothing on the device reads it.
+
+**Sweep, G against C** (`run/dispatch.sh --profile standard --tree b885a8e7 --legs cpu,gpu --size
+tiny,small --physics park19,latest,Munoz21,simple,latest-discrete`, batch `20261108_175335`; then
+`verify/compare.sh`): 40 of 40 legs succeeded; overall PASS (gpu-vs-cpu: 592 PASS, 2032 EXPECTED,
+280 SKIP, 26 INFO, no FAIL). Munoz21, which takes the CPU initial-conditions path, passes every row
+without a label. Every row of the other templates carries a label, L_FACTOR and 2LPT_zero, plus
+early_exit and curand_kernel for latest-discrete. There is no unlabelled difference.
+
+**L_FACTOR diagnostic.** To check that the labels explain the differences rather than hide them, the
+harness's `lfactor` diagnostic (physconst.l_factor in the three GPU smoothing calls) was re-applied
+to `b885a8e7` in a scratch commit on no branch, `3a49a6df`, built as G-3a49a6df (verify-build
+passed) and swept against the same C legs (batch `20261108_190906`). Outside latest-discrete every
+field then agrees at the noise floor: the largest rms ratio is 1.5e-6 (lightcone brightness
+temperature), density 5.7e-7, spin temperature 1.0e-6, against limits of 1e-5 to 5e-2. The only
+rows beyond their limits are the all-zero `hires_v*_2LPT` (2LPT_zero). So L_FACTOR and the zero 2LPT
+velocities account for all of G against C in park19, latest and simple.
+
+**latest-discrete.** The GPU halo sampler, with curand, gives a different halo mass function from
+the CPU's: `verify/ensemble.py halo` fails 34 to 140 of the mass-function bins per leg even with
+L_FACTOR fixed (for example 218,765 against 273,904 halos at log10 M 8.00-8.26, z = 8.36, coeval
+tiny), while the halo-property moments and normal-draw tests pass. This is not caused by the
+merge: the pre-merge builds G-e42ba483 and C-e42ba483 (batch `20261108_193346`) give the same
+ensemble results, bin for bin, as G-b885a8e7 and C-b885a8e7 (coeval tiny and lightcone tiny
+identical; coeval small differs by one halo in four bins). It is the known defect of the unrepaired
+2024 kernel with curand and its early exit (PROJECT-FACTS F§1.4 #10 and #11), for issue #4.
+
+**CUDA test suite** (`test/run-tests.sh --venv G-b885a8e7 --mode cuda`, upstream's tolerances):
+
+| Suite | Result | Run id under `harness/work/tests/` |
+|---|---|---|
+| unit | 1472 passed, 9 failed, 72 skipped, 65 xfailed | `20261108T185405-gru-G-b885a8e7-cuda-unit` |
+| integration, one test per process, powerbox 1.0.0 overlay | 40 passed, 12 failed | `20261108T191955-gru-G-b885a8e7-cuda-integration-pbx-isolated` |
+
+Unit failures: three from the expected-failure map (`test_filters[3-1.5]`, R_const; the two
+`TestGPUCPUComparison` parity tests, L_FACTOR, with correlations 0.98563 and 0.99882, the July values
+to the digits shown, which also shows that the parity reference files still fit this line); and six
+the map does not list, all explained in the CPU section above: `test_cli` (powerbox 0.8.2 in the
+venv) and the five `test_MS_filter` cases (upstream's test defect; filter type 5 runs on the CPU in
+both builds).
+
+The integration file was run with a copy of `run-tests.sh` whose only change puts U0-v4.3.1's
+powerbox 1.0.0 and attrs 26.1.0 first on `PYTHONPATH`; with the harness's own copy all 52 tests
+fail on powerbox 0.8.2. Eight failures are in the map (L_FACTOR; curand halo sampling). Four are
+not:
+
+- `test_power_spectra_lightcone[ts]`, `[ts_nomdz]` and `[inhomo_ts]`: the global brightness
+  temperature is off by 0.41% to 0.51% against upstream's 0.1%. All three pass on G-3a49a6df
+  (run `20261108T194352-gru-G-3a49a6df-cuda-files-pbx-lfdiag-isolated`), so they are L_FACTOR. The
+  harness's map attributes them to the GPU spin-temperature kernel (F§1.4 #3, #4), which is not on
+  this line; they passed in July only at the fork's loosened 5e-2.
+- `test_power_spectra_lightcone[sampler_mcgs]`: 0.76% in the global brightness temperature, the
+  same on G-3a49a6df. It uses relative velocities (CPU initial conditions) and the halo sampler, so
+  the cause is the curand GPU halo sampling (F§1.4 #11), as for `sampler_ts`; it passes at the
+  fork's 5e-2.
