@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import contextlib
+import warnings
 from pathlib import Path
 from typing import ClassVar
+
+import deprecation
+import yaml as pyyaml
 
 import py21cmfast.c_21cmfast as lib
 
@@ -26,13 +30,23 @@ class Config(dict):
         "ignore_R_BUBBLE_MAX_error": False,
         "external_table_path": _DATA_PATH,
         "HALO_CATALOG_MEM_FACTOR": 1.2,
-        "EXTRA_HALOBOX_FIELDS": False,
+        "EXTRA_EMISSIVITY_FIELDS": False,
         "safe_read": True,
+        "CACHE_ARRAYS_ON_ACCESS": True,
     }
     _defaults["wisdoms_path"] = Path(_defaults["direc"]) / "wisdoms"
 
-    def __init__(self, *args, **kwargs):
+    _deprecated_keys: ClassVar = {
+        "EXTRA_HALOBOX_FIELDS": "EXTRA_EMISSIVITY_FIELDS",
+    }
+
+    def __init__(self, *args, file_name: str | Path | None = None, **kwargs):
+        if args:
+            args = (self._translate_deprecated(dict(args[0])), *args[1:])
+        kwargs = self._translate_deprecated(kwargs)
+
         super().__init__(*args, **kwargs)
+        self.file_name = file_name
         # keep the config settings from the C library here
         self._c_config_settings = StructInstanceWrapper(lib.get_config_settings())
 
@@ -47,6 +61,8 @@ class Config(dict):
                 )
 
         self["direc"] = Path(self["direc"]).expanduser().absolute()
+        for k in ("wisdoms_path", "external_table_path"):
+            self[k] = Path(self[k])
 
         # since the subclass __setitem__ is not called in the super().__init__ call, we re-do the setting here
         # NOTE: This seems messy but I don't know a better way to do it
@@ -55,6 +71,7 @@ class Config(dict):
 
     def __setitem__(self, key, value):
         """Set an item in the config. Also updating the backend if it exists there."""
+        key = self._resolve_deprecated_key(key)
         super().__setitem__(key, value)
         if key in self._c_config_settings:
             self._pass_to_backend(key, value)
@@ -68,25 +85,33 @@ class Config(dict):
     @contextlib.contextmanager
     def use(self, **kwargs):
         """Context manager for using certain configuration options for a set time."""
+        kwargs = self._translate_deprecated(kwargs)
         backup = self.copy()
         for k, v in kwargs.items():
             self[k] = Path(v).expanduser().absolute() if k == "direc" else v
-        yield self
-        for k in kwargs:
-            self[k] = backup[k]
+        try:
+            yield self
+        finally:
+            for k in kwargs:
+                self[k] = backup[k]
 
     def write(self, fname: str | Path | None = None):
         """Write current configuration to file to make it permanent."""
-        if fname := Path(fname or self.file_name):
-            if not fname.parent.exists():
-                fname.parent.mkdir(parents=True)
+        fname = fname or self.file_name
+        if fname is None:
+            raise ValueError(
+                "No file name given to write the config to, and the config has no file_name."
+            )
 
-            with fname.open("w") as fl:
-                yaml.dump(self._as_dict(), fl)
+        fname = Path(fname)
+        fname.parent.mkdir(parents=True, exist_ok=True)
+
+        with fname.open("w") as fl:
+            yaml.dump(self._as_dict(), fl)
 
     def _as_dict(self):
         """Return a plain dict defining the instance."""
-        return {k: str(Path) if isinstance(v, Path) else v for k, v in self.items()}
+        return {k: str(v) if isinstance(v, Path) else v for k, v in self.items()}
 
     @classmethod
     def load(cls, file_name: str | Path):
@@ -95,10 +120,34 @@ class Config(dict):
 
         if file_name.exists():
             with file_name.open() as fl:
-                cfg = yaml.load(fl)
+                # Config files only hold plain values, so never construct arbitrary
+                # Python objects from tags in them.
+                cfg = pyyaml.safe_load(fl) or {}
             return cls(cfg, file_name=file_name)
         else:
-            return cls(write=True)
+            return cls(file_name=file_name)
+
+    @classmethod
+    def _resolve_deprecated_key(cls, key):
+        """Translate a deprecated config key to its current name, warning once."""
+        new_key = cls._deprecated_keys.get(key)
+        if new_key is None:
+            return key
+        warnings.warn(
+            deprecation.DeprecatedWarning(
+                key,
+                deprecated_in="4.3.0",
+                removed_in="5.0.0",
+                details=f"'{key}' has been renamed to '{new_key}'. Please use '{new_key}' instead.",
+            ),
+            stacklevel=3,
+        )
+        return new_key
+
+    @classmethod
+    def _translate_deprecated(cls, d: dict) -> dict:
+        """Translate any deprecated keys in a dict of config options."""
+        return {cls._resolve_deprecated_key(k): v for k, v in d.items()}
 
 
 # On import, load the default config

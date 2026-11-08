@@ -18,15 +18,20 @@ from py21cmfast.io import caching, h5
 from py21cmfast.wrapper import outputs
 
 
-def create_full_run_cache(cachedir: Path) -> caching.RunCache:
+def create_full_run_cache(
+    cachedir: Path, template: str = "latest", save_optional: bool = True
+) -> caching.RunCache:
     inputs = InputParameters.from_template(
-        "latest",
+        template,
         random_seed=12345,
         node_redshifts=np.arange(12, 38, 3.0)[::-1],
     ).evolve_input_structs(HII_DIM=10, DIM=20, BOX_LEN=75.0, ZPRIME_STEP_FACTOR=1.3)
     cache = caching.RunCache.from_inputs(inputs, caching.OutputCache(cachedir))
-
-    for fldname, fld in attrs.asdict(cache, recurse=False).items():
+    if save_optional:
+        all_fields = attrs.asdict(cache, recurse=False).items()
+    else:
+        all_fields = cache.get_required_fields().items()
+    for fldname, fld in all_fields:
         if isinstance(fld, dict):
             for z, fname in fld.items():
                 o = getattr(outputs, fldname).new(redshift=z, inputs=inputs)
@@ -35,19 +40,19 @@ def create_full_run_cache(cachedir: Path) -> caching.RunCache:
                 # Go through each array and set it to be "computed" so we can trick
                 # the writer into writing it out to file.
                 for k, v in o.arrays.items():
-                    setattr(o, k, v.with_value(v.value))
+                    setattr(o, k, v.with_value(v._value))
 
                 # Mock the primitive fields as well...
                 for fld in o._struct.primitive_fields:
                     setattr(o, fld, 0.0)
 
                 h5.write_output_to_hdf5(o, fname)
-        elif fldname == "InitialConditions":
-            o = outputs.InitialConditions.new(inputs=inputs)
-            o._init_arrays()
-            for k, v in o.arrays.items():
-                setattr(o, k, v.with_value(v.value))
-            h5.write_output_to_hdf5(o, fld)
+    # manually write the ICs to disk
+    o = outputs.InitialConditions.new(inputs=inputs)
+    o._init_arrays()
+    for k, v in o.arrays.items():
+        setattr(o, k, v.with_value(v._value))
+    h5.write_output_to_hdf5(o, cache.InitialConditions)
     return cache
 
 
@@ -60,6 +65,17 @@ def full_run_cache(tmp_path_factory):
 def partial_run_cache(tmp_path_factory):
     cache = create_full_run_cache(tmp_path_factory.mktemp("partial_run_cache"))
     cache.PerturbedField[cache.inputs.node_redshifts[-1]].unlink()
+    return cache
+
+
+@pytest.fixture(scope="module")
+def no_radiation_fields_run_cache(tmp_path_factory):
+    """A cache with RadiationFields missing at every redshift."""
+    cache = create_full_run_cache(
+        tmp_path_factory.mktemp("no_radiation_fields_run_cache"),
+        template="latest-dhalos",
+        save_optional=False,
+    )
     return cache
 
 
@@ -81,7 +97,7 @@ class TestCacheConfig:
         fields = attrs.fields(caching.CacheConfig)
 
         # Annoying fields that we don't want to cache
-        annoying_fields = ["xray_source_box", "initial_conditions"]
+        annoying_fields = ["radiation_fields", "initial_conditions"]
         kwargs = dict.fromkeys(annoying_fields, False)
 
         # First check that the update method works as expected
@@ -114,21 +130,22 @@ class TestRunCache:
         cache = caching.RunCache.from_inputs(inputs, caching.OutputCache(tmp_path))
         print(attrs.asdict(cache).keys(), flush=True)
 
-        assert isinstance(cache.HaloBox, dict)
+        assert isinstance(cache.EmissivityFields, dict)
         assert isinstance(cache.HaloCatalog, dict)
         assert isinstance(cache.InitialConditions, Path)
         assert isinstance(cache.PerturbedField, dict)
         assert isinstance(cache.IonizedBox, dict)
         assert isinstance(cache.BrightnessTemp, dict)
         assert isinstance(cache.TsBox, dict)
-        assert isinstance(cache.XraySourceBox, dict)
+        assert isinstance(cache.RadiationFields, dict)
 
-        assert len(cache.HaloBox) == len(inputs.node_redshifts)
+        assert len(cache.EmissivityFields) == len(inputs.node_redshifts)
 
         inputs = InputParameters.from_template("simple", random_seed=12345)
         cache = caching.RunCache.from_inputs(inputs, caching.OutputCache(tmp_path))
 
-        assert cache.HaloBox is None
+        assert cache.TsBox is None
+        assert cache.RadiationFields is None
 
     def test_from_example_file(self, full_run_cache: caching.RunCache):
         """Test the from_example_file classmethod."""
@@ -159,6 +176,15 @@ class TestRunCache:
             z=partial_run_cache.inputs.node_redshifts[-1]
         )
         assert partial_run_cache.is_complete_at(index=0)
+
+    def test_is_complete_at_ignores_missing_radiation_fields(
+        self, no_radiation_fields_run_cache
+    ):
+        """Regression test: absence of RadiationFields must not block completeness."""
+        cache = no_radiation_fields_run_cache
+        assert not any(p.exists() for p in cache.RadiationFields.values())
+        for idx in range(len(cache.inputs.node_redshifts)):
+            assert cache.is_complete_at(index=idx)
 
     def test_get_output_struct_at_z(self, full_run_cache):
         """Test that get_output_struct_at_z works as expected."""
@@ -199,15 +225,29 @@ class TestRunCache:
         with pytest.raises(ValueError, match="No output struct found"):
             cache.get_output_struct_at_z(kind="TsBox", z=0.0)
 
-    def test_get_all_boxes_at_z(self, full_run_cache):
+    @pytest.mark.parametrize("return_ics", [True, False])
+    def test_get_all_boxes_at_z(self, full_run_cache, return_ics):
         """Test get_all_boxes_at_z functionality."""
         cache = full_run_cache
 
         for z in cache.inputs.node_redshifts:
-            boxes = cache.get_all_boxes_at_z(z)
-            assert len(boxes) == 4  # number of structs with redshifts (PF, Ts, IB, BT)
+            boxes = cache.get_all_boxes_at_z(z, return_ics=return_ics)
+            assert (
+                "InitialConditions" in boxes
+                if return_ics
+                else "InitialConditions" not in boxes
+            )
+            assert "PerturbedField" in boxes
+            assert "EmissivityFields" in boxes
+            # RadiationFields is optional (see RunCache._optional_fields) and is
+            # never read back as an input, so get_all_boxes_at_z excludes it.
+            assert "RadiationFields" not in boxes
+            assert "TsBox" in boxes
+            assert "IonizedBox" in boxes
+            assert "BrightnessTemp" in boxes
             for b in boxes.values():
-                assert b.redshift == z
+                if hasattr(b, "redshift"):
+                    assert b.redshift == z
 
     def test_get_coeval_at_z(self, full_run_cache):
         """Test get_coeval_at_z functionality."""
@@ -223,6 +263,12 @@ class TestRunCache:
         assert full_run_cache.is_complete()
 
         assert not partial_run_cache.is_complete()
+
+    def test_is_complete_ignores_missing_radiation_fields(
+        self, no_radiation_fields_run_cache
+    ):
+        """Regression test: is_complete() must not require RadiationFields either."""
+        assert no_radiation_fields_run_cache.is_complete()
 
 
 class TestOutputCache:
@@ -294,7 +340,7 @@ class TestOutputCache:
     ):
         """Test that changing parameters affects IonizedBox but not ICs or PerturbedField."""
         input_change = default_input_struct.evolve_input_structs(
-            F_ESC10=-1.5,
+            F_ESC10_ACG=-1.5,
         )
 
         ic2 = InitialConditions.new(inputs=input_change)
@@ -373,7 +419,7 @@ def test_hash_for_different_inputs(default_input_struct, inp_type):
         "simulation_options": {"BOX_LEN": 300},
         "matter_options": {"SOURCE_MODEL": "L-INTEGRAL"},
         "cosmo_params": {"hlittle": 0.7},
-        "astro_params": {"L_X": 38.0},
+        "astro_params": {"LX_OVER_SFR_ACG": 38.0},
         "astro_options": {"USE_CMB_HEATING": False},
     }
     hash_default = caching.OutputCache()._get_hashes(default_input_struct)

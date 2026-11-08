@@ -2,7 +2,7 @@
 c_source_files = files([
   'BrightnessTemperatureBox.c',
   'Constants.c',
-  'HaloBox.c',
+  'EmissivityFields.c',
   'HaloCatalog.c',
   'InitialConditions.c',
   'InputParameters.c',
@@ -10,6 +10,8 @@ c_source_files = files([
   'LuminosityFunction.c',
   'PerturbedField.c',
   'PerturbedHaloCatalog.c',
+  'RadiationFields.c',
+  'RadiationFieldsSetup.c',
   'SpinTemperatureBox.c',
   'Stochasticity.c',
   'bubble_helper_progs.c',

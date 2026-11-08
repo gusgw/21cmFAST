@@ -82,13 +82,13 @@ def run_classy(**kwargs) -> Class:
     # Set level to highest order, unless it is specified in kwargs
     level = kwargs.pop("level", "distortions")
 
-    for k in kwargs:
+    for k, value in kwargs.items():
         # "P_k_max_1/Mpc" cannot serve as a kwarg, but this is the input that CLASS expects to receive,
         # so we control this input with "P_k_max" instead
         if k == "P_k_max":
-            params["P_k_max_1/Mpc"] = kwargs["P_k_max"]
+            params["P_k_max_1/Mpc"] = value
         else:
-            params[k] = kwargs[k]
+            params[k] = value
 
     # Set N_ur=3.044 and pop out m_ncdm if N_ncdm=0 (no massive neutrinos)
     if params["N_ncdm"] == 0:
@@ -195,7 +195,7 @@ def get_transfer_function(
             if np.any(needs_high_extrap):
                 # High-k extrapolation: use ratio at k_max
                 T_eh_at_kmax = eh_transfer(k_CLASS.max())
-                eh_ratio_at_kmax = transfer_CLASS[-1] / (
+                eh_ratio_at_kmax = np.abs(transfer_CLASS[-1]) / (
                     k_CLASS.max() ** 2 * T_eh_at_kmax
                 )
                 T_eh_high = eh_transfer(k_transfer[needs_high_extrap])
@@ -206,7 +206,7 @@ def get_transfer_function(
             if np.any(needs_low_extrap):
                 # Low-k extrapolation: use ratio at k_min
                 T_eh_at_kmin = eh_transfer(k_CLASS.min())
-                eh_ratio_at_kmin = transfer_CLASS[0] / (
+                eh_ratio_at_kmin = np.abs(transfer_CLASS[0]) / (
                     k_CLASS.min() ** 2 * T_eh_at_kmin
                 )
                 T_eh_low = eh_transfer(k_transfer[needs_low_extrap])
@@ -285,7 +285,7 @@ def compute_rms(
         kr_small = kr[kr < 1.0e-3]
         W_k[kr < 1.0e-3] = 1.0 - 3.0 * (kr_small**2) / 10.0
 
-        integrand = priomordial_PS * (transfer * W_k) ** 2
+        integrand = priomordial_PS * (transfer.value * W_k) ** 2
         var = intg.simpson(integrand, x=np.log(k_transfer / k_transfer.unit))
         rms_list.append(np.sqrt(var))
     # NOTE: intg.simpson removes the unit information, which is why we multiply by the unit when we return

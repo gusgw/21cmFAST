@@ -2,10 +2,25 @@
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/string.h>
 
+#include <cstring>
+#include <stdexcept>
+#include <string>
+
 namespace nb = nanobind;
 
 extern "C" {
 #include "21cmFAST.h"
+}
+
+// Copy a Python string into one of ConfigSettings' fixed-size path buffers,
+// refusing strings that would not fit rather than overrunning the buffer.
+template <size_t N>
+static void copy_path(char (&dest)[N], const std::string& path, const char* name) {
+    if (path.size() >= N) {
+        throw std::length_error(std::string(name) + " is longer than " + std::to_string(N - 1) +
+                                " characters: " + path);
+    }
+    std::memcpy(dest, path.c_str(), path.size() + 1);
 }
 
 NB_MODULE(c_21cmfast, m) {
@@ -16,18 +31,17 @@ NB_MODULE(c_21cmfast, m) {
     // Bind CosmoParams
     nb::class_<CosmoParams>(m, "CosmoParams")
         .def(nb::init<>())
-        .def_rw("SIGMA_8", &CosmoParams::SIGMA_8)
         .def_rw("hlittle", &CosmoParams::hlittle)
         .def_rw("OMm", &CosmoParams::OMm)
         .def_rw("OMl", &CosmoParams::OMl)
         .def_rw("OMb", &CosmoParams::OMb)
+        .def_rw("POWER_INDEX", &CosmoParams::POWER_INDEX)
         .def_rw("OMn", &CosmoParams::OMn)
         .def_rw("OMk", &CosmoParams::OMk)
         .def_rw("OMr", &CosmoParams::OMr)
         .def_rw("OMtot", &CosmoParams::OMtot)
         .def_rw("Y_He", &CosmoParams::Y_He)
-        .def_rw("wl", &CosmoParams::wl)
-        .def_rw("POWER_INDEX", &CosmoParams::POWER_INDEX);
+        .def_rw("wl", &CosmoParams::wl);
 
     // Bind SimulationOptions
     nb::class_<SimulationOptions>(m, "SimulationOptions")
@@ -56,24 +70,24 @@ NB_MODULE(c_21cmfast, m) {
         .def_rw("CORR_STAR", &SimulationOptions::CORR_STAR)
         .def_rw("CORR_SFR", &SimulationOptions::CORR_SFR)
         .def_rw("CORR_LX", &SimulationOptions::CORR_LX)
-        .def_rw("MIN_XE_FOR_FCOLL_IN_TAUX", &SimulationOptions::MIN_XE_FOR_FCOLL_IN_TAUX);
+        .def_rw("MIN_XE_FOR_NION_IN_TAUX", &SimulationOptions::MIN_XE_FOR_NION_IN_TAUX);
 
     // Bind MatterOptions
     nb::class_<MatterOptions>(m, "MatterOptions")
         .def(nb::init<>())
         .def_rw("USE_FFTW_WISDOM", &MatterOptions::USE_FFTW_WISDOM)
+        .def_rw("PERTURB_ON_HIGH_RES", &MatterOptions::PERTURB_ON_HIGH_RES)
+        .def_rw("MINIMIZE_MEMORY", &MatterOptions::MINIMIZE_MEMORY)
+        .def_rw("KEEP_3D_VELOCITIES", &MatterOptions::KEEP_3D_VELOCITIES)
+        .def_rw("DEXM_OPTIMIZE", &MatterOptions::DEXM_OPTIMIZE)
+        .def_rw("SMOOTH_EVOLVED_DENSITY_FIELD", &MatterOptions::SMOOTH_EVOLVED_DENSITY_FIELD)
         .def_rw("HMF", &MatterOptions::HMF)
         .def_rw("V_CB_MODEL", &MatterOptions::V_CB_MODEL)
         .def_rw("POWER_SPECTRUM", &MatterOptions::POWER_SPECTRUM)
         .def_rw("USE_INTERPOLATION_TABLES", &MatterOptions::USE_INTERPOLATION_TABLES)
-        .def_rw("PERTURB_ON_HIGH_RES", &MatterOptions::PERTURB_ON_HIGH_RES)
         .def_rw("PERTURB_ALGORITHM", &MatterOptions::PERTURB_ALGORITHM)
-        .def_rw("MINIMIZE_MEMORY", &MatterOptions::MINIMIZE_MEMORY)
-        .def_rw("KEEP_3D_VELOCITIES", &MatterOptions::KEEP_3D_VELOCITIES)
-        .def_rw("DEXM_OPTIMIZE", &MatterOptions::DEXM_OPTIMIZE)
         .def_rw("FILTER", &MatterOptions::FILTER)
         .def_rw("HALO_FILTER", &MatterOptions::HALO_FILTER)
-        .def_rw("SMOOTH_EVOLVED_DENSITY_FIELD", &MatterOptions::SMOOTH_EVOLVED_DENSITY_FIELD)
         .def_rw("SOURCE_MODEL", &MatterOptions::SOURCE_MODEL)
         .def_rw("SAMPLE_METHOD", &MatterOptions::SAMPLE_METHOD);
 
@@ -81,24 +95,24 @@ NB_MODULE(c_21cmfast, m) {
     nb::class_<AstroParams>(m, "AstroParams")
         .def(nb::init<>())
         .def_rw("HII_EFF_FACTOR", &AstroParams::HII_EFF_FACTOR)
-        .def_rw("F_STAR10", &AstroParams::F_STAR10)
-        .def_rw("ALPHA_STAR", &AstroParams::ALPHA_STAR)
-        .def_rw("ALPHA_STAR_MINI", &AstroParams::ALPHA_STAR_MINI)
+        .def_rw("F_STAR10_ACG", &AstroParams::F_STAR10_ACG)
+        .def_rw("ALPHA_STAR_ACG", &AstroParams::ALPHA_STAR_ACG)
+        .def_rw("ALPHA_STAR_MCG", &AstroParams::ALPHA_STAR_MCG)
         .def_rw("SIGMA_STAR", &AstroParams::SIGMA_STAR)
         .def_rw("UPPER_STELLAR_TURNOVER_MASS", &AstroParams::UPPER_STELLAR_TURNOVER_MASS)
         .def_rw("UPPER_STELLAR_TURNOVER_INDEX", &AstroParams::UPPER_STELLAR_TURNOVER_INDEX)
-        .def_rw("F_STAR7_MINI", &AstroParams::F_STAR7_MINI)
+        .def_rw("F_STAR7_MCG", &AstroParams::F_STAR7_MCG)
         .def_rw("t_STAR", &AstroParams::t_STAR)
         .def_rw("SIGMA_SFR_INDEX", &AstroParams::SIGMA_SFR_INDEX)
         .def_rw("SIGMA_SFR_LIM", &AstroParams::SIGMA_SFR_LIM)
-        .def_rw("L_X", &AstroParams::L_X)
-        .def_rw("L_X_MINI", &AstroParams::L_X_MINI)
+        .def_rw("LX_OVER_SFR_ACG", &AstroParams::LX_OVER_SFR_ACG)
+        .def_rw("LX_OVER_SFR_MCG", &AstroParams::LX_OVER_SFR_MCG)
         .def_rw("SIGMA_LX", &AstroParams::SIGMA_LX)
-        .def_rw("F_ESC10", &AstroParams::F_ESC10)
+        .def_rw("F_ESC10_ACG", &AstroParams::F_ESC10_ACG)
         .def_rw("ALPHA_ESC", &AstroParams::ALPHA_ESC)
-        .def_rw("F_ESC7_MINI", &AstroParams::F_ESC7_MINI)
+        .def_rw("F_ESC7_MCG", &AstroParams::F_ESC7_MCG)
         .def_rw("T_RE", &AstroParams::T_RE)
-        .def_rw("M_TURN", &AstroParams::M_TURN)
+        .def_rw("M_TURN_STELLAR_FEEDBACK", &AstroParams::M_TURN_STELLAR_FEEDBACK)
         .def_rw("R_BUBBLE_MAX", &AstroParams::R_BUBBLE_MAX)
         .def_rw("ION_Tvir_MIN", &AstroParams::ION_Tvir_MIN)
         .def_rw("F_H2_SHIELD", &AstroParams::F_H2_SHIELD)
@@ -126,39 +140,43 @@ NB_MODULE(c_21cmfast, m) {
     // Bind AstroOptions
     nb::class_<AstroOptions>(m, "AstroOptions")
         .def(nb::init<>())
-        .def_rw("USE_MINI_HALOS", &AstroOptions::USE_MINI_HALOS)
+        .def_rw("USE_MCGS", &AstroOptions::USE_MCGS)
         .def_rw("USE_X_RAY_HEATING", &AstroOptions::USE_X_RAY_HEATING)
         .def_rw("USE_CMB_HEATING", &AstroOptions::USE_CMB_HEATING)
         .def_rw("USE_LYA_HEATING", &AstroOptions::USE_LYA_HEATING)
-        .def_rw("RECOMB_MODEL", &AstroOptions::RECOMB_MODEL)
         .def_rw("USE_TS_FLUCT", &AstroOptions::USE_TS_FLUCT)
         .def_rw("M_MIN_in_Mass", &AstroOptions::M_MIN_in_Mass)
         .def_rw("USE_EXP_FILTER", &AstroOptions::USE_EXP_FILTER)
         .def_rw("CELL_RECOMB", &AstroOptions::CELL_RECOMB)
-        .def_rw("PHOTON_CONS_TYPE", &AstroOptions::PHOTON_CONS_TYPE)
+        .def_rw("LYA_MULTIPLE_SCATTERING", &AstroOptions::LYA_MULTIPLE_SCATTERING)
+        .def_rw("USE_ADIABATIC_FLUCTUATIONS", &AstroOptions::USE_ADIABATIC_FLUCTUATIONS)
         .def_rw("USE_UPPER_STELLAR_TURNOVER", &AstroOptions::USE_UPPER_STELLAR_TURNOVER)
+        .def_rw("USE_METALLICITY", &AstroOptions::USE_METALLICITY)
         .def_rw("HALO_SCALING_RELATIONS_MEDIAN", &AstroOptions::HALO_SCALING_RELATIONS_MEDIAN)
+        .def_rw("IONISE_ENTIRE_SPHERE", &AstroOptions::IONISE_ENTIRE_SPHERE)
+        .def_rw("USE_REIONIZATION_PHOTOHEATING_FEEDBACK",
+                &AstroOptions::USE_REIONIZATION_PHOTOHEATING_FEEDBACK)
+        .def_rw("PHOTON_CONS_TYPE", &AstroOptions::PHOTON_CONS_TYPE)
         .def_rw("HII_FILTER", &AstroOptions::HII_FILTER)
         .def_rw("HEAT_FILTER", &AstroOptions::HEAT_FILTER)
-        .def_rw("IONISE_ENTIRE_SPHERE", &AstroOptions::IONISE_ENTIRE_SPHERE)
-        .def_rw("AVG_BELOW_SAMPLER", &AstroOptions::AVG_BELOW_SAMPLER)
-        .def_rw("INTEGRATION_METHOD_ATOMIC", &AstroOptions::INTEGRATION_METHOD_ATOMIC)
-        .def_rw("INTEGRATION_METHOD_MINI", &AstroOptions::INTEGRATION_METHOD_MINI);
+        .def_rw("RECOMB_MODEL", &AstroOptions::RECOMB_MODEL)
+        .def_rw("INTEGRATION_METHOD_ACGS", &AstroOptions::INTEGRATION_METHOD_ACGS)
+        .def_rw("INTEGRATION_METHOD_MCGS", &AstroOptions::INTEGRATION_METHOD_MCGS);
 
     // Bind ConfigSettings
     nb::class_<ConfigSettings>(m, "ConfigSettings")
         .def(nb::init<>())
         .def_rw("HALO_CATALOG_MEM_FACTOR", &ConfigSettings::HALO_CATALOG_MEM_FACTOR)
-        .def_rw("EXTRA_HALOBOX_FIELDS", &ConfigSettings::EXTRA_HALOBOX_FIELDS)
+        .def_rw("EXTRA_EMISSIVITY_FIELDS", &ConfigSettings::EXTRA_EMISSIVITY_FIELDS)
         .def("set_external_table_path",
              [](ConfigSettings& self, const std::string& path) {
-                 strcpy(self.external_table_path, path.c_str());
+                 copy_path(self.external_table_path, path, "external_table_path");
              })
         .def("get_external_table_path",
              [](ConfigSettings& self) { return std::string(self.external_table_path); })
         .def("set_wisdoms_path",
              [](ConfigSettings& self, const std::string& path) {
-                 strcpy(self.wisdoms_path, path.c_str());
+                 copy_path(self.wisdoms_path, path, "wisdoms_path");
              })
         .def("get_wisdoms_path",
              [](ConfigSettings& self) { return std::string(self.wisdoms_path); });
@@ -273,82 +291,198 @@ NB_MODULE(c_21cmfast, m) {
                                    nb::ndarray<float> array) { self.halo_masses = array.data(); })
         .def("set_halo_coords", [](PerturbedHaloCatalog& self,
                                    nb::ndarray<float> array) { self.halo_coords = array.data(); })
-        .def("set_sfr",
-             [](PerturbedHaloCatalog& self, nb::ndarray<float> array) { self.sfr = array.data(); })
-        .def("set_stellar_masses",
+        .def("set_sfr_acg", [](PerturbedHaloCatalog& self,
+                               nb::ndarray<float> array) { self.sfr_acg = array.data(); })
+        .def("set_stellar_masses_acg",
              [](PerturbedHaloCatalog& self, nb::ndarray<float> array) {
-                 self.stellar_masses = array.data();
+                 self.stellar_masses_acg = array.data();
              })
-        .def("set_ion_emissivity",
+        .def("set_n_ion", [](PerturbedHaloCatalog& self,
+                             nb::ndarray<float> array) { self.n_ion = array.data(); })
+        .def("set_xray_luminosity",
              [](PerturbedHaloCatalog& self, nb::ndarray<float> array) {
-                 self.ion_emissivity = array.data();
+                 self.xray_luminosity = array.data();
              })
+        .def("set_fesc_weighted_sfr",
+             [](PerturbedHaloCatalog& self, nb::ndarray<float> array) {
+                 self.fesc_weighted_sfr = array.data();
+             })
+        .def("set_stellar_masses_mcg",
+             [](PerturbedHaloCatalog& self, nb::ndarray<float> array) {
+                 self.stellar_masses_mcg = array.data();
+             })
+        .def("set_sfr_mcg", [](PerturbedHaloCatalog& self, nb::ndarray<float> array) {
+            self.sfr_mcg = array.data();
+        });
+
+    // Bind EmissivityFields (upstream's replacement for HaloBox)
+    nb::class_<EmissivityFields>(m, "EmissivityFields")
+        .def(nb::init<>())
+        .def("set_halo_mass_density",
+             [](EmissivityFields& self, nb::ndarray<float> array) {
+                 self.halo_mass_density = array.data();
+             })
+        .def("set_stellar_mass_density_acg",
+             [](EmissivityFields& self, nb::ndarray<float> array) {
+                 self.stellar_mass_density_acg = array.data();
+             })
+        .def("set_stellar_mass_density_mcg",
+             [](EmissivityFields& self, nb::ndarray<float> array) {
+                 self.stellar_mass_density_mcg = array.data();
+             })
+        .def("set_halo_number", [](EmissivityFields& self,
+                                   nb::ndarray<float> array) { self.halo_number = array.data(); })
+        .def("set_n_ion",
+             [](EmissivityFields& self, nb::ndarray<float> array) { self.n_ion = array.data(); })
+        .def("set_sfrd_acg",
+             [](EmissivityFields& self, nb::ndarray<float> array) { self.sfrd_acg = array.data(); })
         .def("set_xray_emissivity",
-             [](PerturbedHaloCatalog& self, nb::ndarray<float> array) {
+             [](EmissivityFields& self, nb::ndarray<float> array) {
                  self.xray_emissivity = array.data();
              })
-        .def("set_fesc_sfr", [](PerturbedHaloCatalog& self,
-                                nb::ndarray<float> array) { self.fesc_sfr = array.data(); })
-        .def("set_stellar_mini", [](PerturbedHaloCatalog& self,
-                                    nb::ndarray<float> array) { self.stellar_mini = array.data(); })
-        .def("set_sfr_mini", [](PerturbedHaloCatalog& self, nb::ndarray<float> array) {
-            self.sfr_mini = array.data();
-        });
+        .def("set_sfrd_mcg",
+             [](EmissivityFields& self, nb::ndarray<float> array) { self.sfrd_mcg = array.data(); })
+        .def("set_fesc_weighted_sfrd",
+             [](EmissivityFields& self, nb::ndarray<float> array) {
+                 self.fesc_weighted_sfrd = array.data();
+             })
+        .def_rw("log10_mturn_acg_ave", &EmissivityFields::log10_mturn_acg_ave)
+        .def_rw("log10_mturn_mcg_ave", &EmissivityFields::log10_mturn_mcg_ave);
 
-    // Bind HaloBox
-    nb::class_<HaloBox>(m, "HaloBox")
+    // Bind RadiationFieldsSetup (upstream's replacement, with RadiationFields, for
+    // XraySourceBox and the shell set-up formerly inside ComputeTsBox)
+    nb::class_<RadiationFieldsSetup>(m, "RadiationFieldsSetup")
         .def(nb::init<>())
-        .def("set_halo_mass",
-             [](HaloBox& self, nb::ndarray<float> array) { self.halo_mass = array.data(); })
-        .def("set_halo_stars",
-             [](HaloBox& self, nb::ndarray<float> array) { self.halo_stars = array.data(); })
-        .def("set_halo_stars_mini",
-             [](HaloBox& self, nb::ndarray<float> array) { self.halo_stars_mini = array.data(); })
-        .def("set_count",
-             [](HaloBox& self, nb::ndarray<float> array) { self.count = array.data(); })
-        .def("set_n_ion",
-             [](HaloBox& self, nb::ndarray<float> array) { self.n_ion = array.data(); })
-        .def("set_halo_sfr",
-             [](HaloBox& self, nb::ndarray<float> array) { self.halo_sfr = array.data(); })
-        .def("set_halo_xray",
-             [](HaloBox& self, nb::ndarray<float> array) { self.halo_xray = array.data(); })
-        .def("set_halo_sfr_mini",
-             [](HaloBox& self, nb::ndarray<float> array) { self.halo_sfr_mini = array.data(); })
-        .def("set_whalo_sfr",
-             [](HaloBox& self, nb::ndarray<float> array) { self.whalo_sfr = array.data(); })
-        .def_rw("log10_Mcrit_ACG_ave", &HaloBox::log10_Mcrit_ACG_ave)
-        .def_rw("log10_Mcrit_MCG_ave", &HaloBox::log10_Mcrit_MCG_ave);
+        .def("set_R_values", [](RadiationFieldsSetup& self,
+                                nb::ndarray<double> array) { self.R_values = array.data(); })
+        .def("set_zpp_avg", [](RadiationFieldsSetup& self,
+                               nb::ndarray<double> array) { self.zpp_avg = array.data(); })
+        .def("set_zpp_edges", [](RadiationFieldsSetup& self,
+                                 nb::ndarray<double> array) { self.zpp_edges = array.data(); })
+        .def("set_filtered_sfrd_acg_for_lya",
+             [](RadiationFieldsSetup& self, nb::ndarray<float> array) {
+                 self.filtered_sfrd_acg_for_lya = array.data();
+             })
+        .def("set_filtered_xray_emissivity",
+             [](RadiationFieldsSetup& self, nb::ndarray<float> array) {
+                 self.filtered_xray_emissivity = array.data();
+             })
+        .def("set_filtered_sfrd_mcg_for_lya",
+             [](RadiationFieldsSetup& self, nb::ndarray<float> array) {
+                 self.filtered_sfrd_mcg_for_lya = array.data();
+             })
+        .def("set_filtered_sfrd_acg_for_lw",
+             [](RadiationFieldsSetup& self, nb::ndarray<float> array) {
+                 self.filtered_sfrd_acg_for_lw = array.data();
+             })
+        .def("set_filtered_sfrd_mcg_for_lw",
+             [](RadiationFieldsSetup& self, nb::ndarray<float> array) {
+                 self.filtered_sfrd_mcg_for_lw = array.data();
+             })
+        .def("set_freq_int_heat_tbl",
+             [](RadiationFieldsSetup& self, nb::ndarray<double> array) {
+                 self.freq_int_heat_tbl = array.data();
+             })
+        .def("set_freq_int_ion_tbl",
+             [](RadiationFieldsSetup& self, nb::ndarray<double> array) {
+                 self.freq_int_ion_tbl = array.data();
+             })
+        .def("set_freq_int_lya_tbl",
+             [](RadiationFieldsSetup& self, nb::ndarray<double> array) {
+                 self.freq_int_lya_tbl = array.data();
+             })
+        .def("set_freq_int_heat_tbl_diff",
+             [](RadiationFieldsSetup& self, nb::ndarray<double> array) {
+                 self.freq_int_heat_tbl_diff = array.data();
+             })
+        .def("set_freq_int_ion_tbl_diff",
+             [](RadiationFieldsSetup& self, nb::ndarray<double> array) {
+                 self.freq_int_ion_tbl_diff = array.data();
+             })
+        .def("set_freq_int_lya_tbl_diff",
+             [](RadiationFieldsSetup& self, nb::ndarray<double> array) {
+                 self.freq_int_lya_tbl_diff = array.data();
+             })
+        .def("set_inverse_diff", [](RadiationFieldsSetup& self,
+                                    nb::ndarray<float> array) { self.inverse_diff = array.data(); })
+        .def("set_inverse_val_box",
+             [](RadiationFieldsSetup& self, nb::ndarray<float> array) {
+                 self.inverse_val_box = array.data();
+             })
+        .def("set_m_xHII_low_box",
+             [](RadiationFieldsSetup& self, nb::ndarray<int> array) {
+                 self.m_xHII_low_box = array.data();
+             })
+        .def("set_lya_flux_continuum_injected_prefactor_acg",
+             [](RadiationFieldsSetup& self, nb::ndarray<double> array) {
+                 self.lya_flux_continuum_injected_prefactor_acg = array.data();
+             })
+        .def("set_lya_flux_continuum_injected_prefactor_mcg",
+             [](RadiationFieldsSetup& self, nb::ndarray<double> array) {
+                 self.lya_flux_continuum_injected_prefactor_mcg = array.data();
+             })
+        .def("set_lyw_flux_prefactor_acg",
+             [](RadiationFieldsSetup& self, nb::ndarray<double> array) {
+                 self.lyw_flux_prefactor_acg = array.data();
+             })
+        .def("set_lyw_flux_prefactor_mcg",
+             [](RadiationFieldsSetup& self, nb::ndarray<double> array) {
+                 self.lyw_flux_prefactor_mcg = array.data();
+             })
+        .def("set_lya_flux_continuum_prefactor_acg",
+             [](RadiationFieldsSetup& self, nb::ndarray<double> array) {
+                 self.lya_flux_continuum_prefactor_acg = array.data();
+             })
+        .def("set_lya_flux_injected_prefactor_acg",
+             [](RadiationFieldsSetup& self, nb::ndarray<double> array) {
+                 self.lya_flux_injected_prefactor_acg = array.data();
+             })
+        .def("set_lya_flux_continuum_prefactor_mcg",
+             [](RadiationFieldsSetup& self, nb::ndarray<double> array) {
+                 self.lya_flux_continuum_prefactor_mcg = array.data();
+             })
+        .def("set_lya_flux_injected_prefactor_mcg",
+             [](RadiationFieldsSetup& self, nb::ndarray<double> array) {
+                 self.lya_flux_injected_prefactor_mcg = array.data();
+             })
+        .def("set_ave_log10_MturnLW",
+             [](RadiationFieldsSetup& self, nb::ndarray<double> array) {
+                 self.ave_log10_MturnLW = array.data();
+             })
+        .def_rw("x_e_ave_zp", &RadiationFieldsSetup::x_e_ave_zp)
+        .def_rw("Q_HI_zp", &RadiationFieldsSetup::Q_HI_zp)
+        .def_rw("NO_LIGHT", &RadiationFieldsSetup::NO_LIGHT);
 
-    // Bind XraySourceBox
-    nb::class_<XraySourceBox>(m, "XraySourceBox")
+    // Bind RadiationFields
+    nb::class_<RadiationFields>(m, "RadiationFields")
         .def(nb::init<>())
-        .def("set_filtered_sfr", [](XraySourceBox& self,
-                                    nb::ndarray<float> array) { self.filtered_sfr = array.data(); })
-        .def("set_filtered_xray",
-             [](XraySourceBox& self, nb::ndarray<float> array) {
-                 self.filtered_xray = array.data();
+        .def("set_xray_heating_rate",
+             [](RadiationFields& self, nb::ndarray<double> array) {
+                 self.xray_heating_rate = array.data();
              })
-        .def("set_filtered_sfr_mini",
-             [](XraySourceBox& self, nb::ndarray<float> array) {
-                 self.filtered_sfr_mini = array.data();
+        .def("set_xray_ionization_rate",
+             [](RadiationFields& self, nb::ndarray<double> array) {
+                 self.xray_ionization_rate = array.data();
              })
-        .def("set_filtered_sfr_lw",
-             [](XraySourceBox& self, nb::ndarray<float> array) {
-                 self.filtered_sfr_lw = array.data();
+        .def("set_xray_lya_flux",
+             [](RadiationFields& self, nb::ndarray<double> array) {
+                 self.xray_lya_flux = array.data();
              })
-        .def("set_filtered_sfr_mini_lw",
-             [](XraySourceBox& self, nb::ndarray<float> array) {
-                 self.filtered_sfr_mini_lw = array.data();
+        .def("set_lya_flux_continuum_injected",
+             [](RadiationFields& self, nb::ndarray<double> array) {
+                 self.lya_flux_continuum_injected = array.data();
              })
-        .def("set_mean_log10_Mcrit_LW",
-             [](XraySourceBox& self, nb::ndarray<double> array) {
-                 self.mean_log10_Mcrit_LW = array.data();
+        .def("set_lya_flux_continuum",
+             [](RadiationFields& self, nb::ndarray<double> array) {
+                 self.lya_flux_continuum = array.data();
              })
-        .def("set_mean_sfr",
-             [](XraySourceBox& self, nb::ndarray<double> array) { self.mean_sfr = array.data(); })
-        .def("set_mean_sfr_mini", [](XraySourceBox& self, nb::ndarray<double> array) {
-            self.mean_sfr_mini = array.data();
-        });
+        .def("set_lya_flux_injected",
+             [](RadiationFields& self, nb::ndarray<double> array) {
+                 self.lya_flux_injected = array.data();
+             })
+        .def("set_lyw_flux",
+             [](RadiationFields& self, nb::ndarray<double> array) { self.lyw_flux = array.data(); })
+        .def_rw("Q_HI", &RadiationFields::Q_HI);
 
     // Bind TsBox
     nb::class_<TsBox>(m, "TsBox")
@@ -369,10 +503,10 @@ NB_MODULE(c_21cmfast, m) {
     // Bind IonizedBox
     nb::class_<IonizedBox>(m, "IonizedBox")
         .def(nb::init<>())
-        .def_rw("mean_f_coll", &IonizedBox::mean_f_coll)
-        .def_rw("mean_f_coll_MINI", &IonizedBox::mean_f_coll_MINI)
-        .def_rw("log10_Mturnover_ave", &IonizedBox::log10_Mturnover_ave)
-        .def_rw("log10_Mturnover_MINI_ave", &IonizedBox::log10_Mturnover_MINI_ave)
+        .def_rw("nion_unconditional_acg", &IonizedBox::nion_unconditional_acg)
+        .def_rw("nion_unconditional_mcg", &IonizedBox::nion_unconditional_mcg)
+        .def_rw("log10_mturn_ave_acg", &IonizedBox::log10_mturn_ave_acg)
+        .def_rw("log10_mturn_ave_mcg", &IonizedBox::log10_mturn_ave_mcg)
         .def("set_neutral_fraction",
              [](IonizedBox& self, nb::ndarray<float> array) {
                  self.neutral_fraction = array.data();
@@ -393,12 +527,12 @@ NB_MODULE(c_21cmfast, m) {
              [](IonizedBox& self, nb::ndarray<float> array) {
                  self.kinetic_temperature = array.data();
              })
-        .def("set_unnormalised_nion",
+        .def("set_nion_conditional_filtered_acg",
              [](IonizedBox& self, nb::ndarray<float> array) {
-                 self.unnormalised_nion = array.data();
+                 self.nion_conditional_filtered_acg = array.data();
              })
-        .def("set_unnormalised_nion_mini", [](IonizedBox& self, nb::ndarray<float> array) {
-            self.unnormalised_nion_mini = array.data();
+        .def("set_nion_conditional_filtered_mcg", [](IonizedBox& self, nb::ndarray<float> array) {
+            self.nion_conditional_filtered_mcg = array.data();
         });
 
     // Bind BrightnessTemp
@@ -420,8 +554,9 @@ NB_MODULE(c_21cmfast, m) {
     m.def("ComputeTsBox", &ComputeTsBox);
     m.def("ComputeIonizedBox", &ComputeIonizedBox);
     m.def("ComputeBrightnessTemp", &ComputeBrightnessTemp);
-    m.def("ComputeHaloBox", &ComputeHaloBox);
-    m.def("UpdateXraySourceBox", &UpdateXraySourceBox);
+    m.def("ComputeEmissivityFields", &ComputeEmissivityFields);
+    m.def("SetupRadiationFields", &SetupRadiationFields);
+    m.def("UpdateRadiationFields", &UpdateRadiationFields);
 
     // PHOTON CONSERVATION MODEL FUNCTIONS
     m.def("InitialisePhotonCons", &InitialisePhotonCons);
@@ -479,24 +614,27 @@ NB_MODULE(c_21cmfast, m) {
     m.def("set_alphacons_params", &set_alphacons_params);
 
     // Non-OutputStruct data products
+    // ComputeLF(component, n_bins_mass, z_LF, M_TURNs_ACG, M_TURNs_MCG, M_uv_z, M_h_z, log10phi)
+    // returns the C status code; the number of redshifts is taken from z_LF.
     m.def("ComputeLF",
-          [](int component, size_t n_bins_mass, nb::ndarray<float> z_LF, nb::ndarray<float> M_TURNs,
+          [](int component, size_t n_bins_mass, nb::ndarray<double> z_LF,
+             nb::ndarray<double> M_TURNs_ACG, nb::ndarray<double> M_TURNs_MCG,
              nb::ndarray<double> M_uv_z, nb::ndarray<double> M_h_z, nb::ndarray<double> log10phi) {
-              size_t n_redshifts = z_LF.shape(0);
-              if (M_h_z.shape(0) != n_redshifts || M_h_z.shape(1) != n_bins_mass ||
-                  M_uv_z.shape(0) != n_redshifts || M_uv_z.shape(1) != n_bins_mass ||
-                  log10phi.shape(0) != n_redshifts || log10phi.shape(1) != n_bins_mass ||
-                  M_TURNs.shape(0) != n_redshifts) {
+              size_t n_redshifts = z_LF.size();
+              if (M_TURNs_ACG.size() != n_redshifts || M_TURNs_MCG.size() != n_redshifts ||
+                  M_uv_z.size() != n_redshifts * n_bins_mass ||
+                  M_h_z.size() != n_redshifts * n_bins_mass ||
+                  log10phi.size() != n_redshifts * n_bins_mass) {
                   throw std::runtime_error(
-                      "Array size mismatch: M_h_z shape: " + std::to_string(M_h_z.shape(0)) + "x" +
-                      std::to_string(M_h_z.shape(1)) + ", M_uv_z shape: " +
-                      std::to_string(M_uv_z.shape(0)) + "x" + std::to_string(M_uv_z.shape(1)) +
-                      ", log10phi shape: " + std::to_string(log10phi.shape(0)) + "x" +
-                      std::to_string(log10phi.shape(1)) +
-                      ", M_TURNs shape: " + std::to_string(M_TURNs.shape(0)));
+                      "ComputeLF: array size mismatch for " + std::to_string(n_redshifts) +
+                      " redshifts and " + std::to_string(n_bins_mass) + " mass bins: M_TURNs_ACG " +
+                      std::to_string(M_TURNs_ACG.size()) + ", M_TURNs_MCG " +
+                      std::to_string(M_TURNs_MCG.size()) + ", M_uv_z " +
+                      std::to_string(M_uv_z.size()) + ", M_h_z " + std::to_string(M_h_z.size()) +
+                      ", log10phi " + std::to_string(log10phi.size()));
               }
-              ComputeLF(n_bins_mass, component, n_redshifts, z_LF.data(), M_TURNs.data(),
-                        M_h_z.data(), M_uv_z.data(), log10phi.data());
+              return ComputeLF(n_bins_mass, component, n_redshifts, z_LF.data(), M_TURNs_ACG.data(),
+                               M_TURNs_MCG.data(), M_uv_z.data(), M_h_z.data(), log10phi.data());
           });
     m.def("ComputeTau",
           [](nb::ndarray<float> redshifts, nb::ndarray<float> global_xHI, float z_re_HeII) {
@@ -516,25 +654,19 @@ NB_MODULE(c_21cmfast, m) {
     m.def("init_ps", &init_ps);
     m.def("init_heat", &init_heat);
     m.def("init_MHR", &init_MHR);
-    m.def("destruct_heat", &destruct_heat);
-    m.def("freeSigmaMInterpTable", &freeSigmaMInterpTable);
-    m.def("free_ps", &free_ps);
-    m.def("free_MHR", &free_MHR);
-    m.def("compute_mturns", [](float z, float J_21_LW, float vcb, float Gamma12, float z_reion) {
-        double M_turn_a, M_turn_m;
-        compute_mturns(z, J_21_LW, vcb, Gamma12, z_reion, &M_turn_a, &M_turn_m);
-        return nb::make_tuple(M_turn_a, M_turn_m);
-    });
     m.def("CreateFFTWWisdoms", &CreateFFTWWisdoms);
+    m.def("clean_fftw", &clean_fftw);
+    m.def("test_dft_cube", &test_dft_cube);
     m.def("Broadcast_struct_global_noastro", &Broadcast_struct_global_noastro);
     m.def("Broadcast_struct_global_all", &Broadcast_struct_global_all);
-    m.def("initialiseSigmaMInterpTable", &initialiseSigmaMInterpTable);
+    m.def("initialize_sigma_tables", &initialize_sigma_tables);
     m.def("initialise_GL", &initialise_GL);
 
-    // Multiple-scattering filter helpers (used by tests/test_filtering.py)
-    m.def("compute_mu_for_multiple_scattering", &compute_mu_for_multiple_scattering);
-    m.def("compute_eta_for_multiple_scattering", &compute_eta_for_multiple_scattering);
-    m.def("hyper_2F3", &hyper_2F3);
+    // Free memory routines
+    m.def("destruct_heat", &destruct_heat);
+    m.def("free_sigma_tables", &free_sigma_tables);
+    m.def("free_ps", &free_ps);
+    m.def("free_MHR", &free_MHR);
 
     // Integration routines
     // TODO: it may be a better choice to rewrite integral_wrappers in C++ directly
@@ -583,73 +715,80 @@ NB_MODULE(c_21cmfast, m) {
                                           probabilities.data(), out_mass.data());
           });
 
-    m.def("get_global_SFRD_z",
-          [](nb::ndarray<double> redshifts, nb::ndarray<double> log10_turnovers_mcg,
-             nb::ndarray<double> out_sfrd, nb::ndarray<double> out_sfrd_mini) {
+    m.def("get_unconditional_sfrd",
+          [](nb::ndarray<double> redshifts, nb::ndarray<double> log10_turnovers_acg,
+             nb::ndarray<double> log10_turnovers_mcg, nb::ndarray<double> out_sfrd_acg,
+             nb::ndarray<double> out_sfrd_mcg) {
               size_t n_redshift = redshifts.size();
-              if (log10_turnovers_mcg.size() != n_redshift || out_sfrd.size() != n_redshift ||
-                  out_sfrd_mini.size() != n_redshift) {
+              if (log10_turnovers_acg.size() != n_redshift ||
+                  log10_turnovers_mcg.size() != n_redshift || out_sfrd_acg.size() != n_redshift ||
+                  out_sfrd_mcg.size() != n_redshift) {
                   throw std::runtime_error("Array sizes do not match the number of redshifts.");
               }
-              get_global_SFRD_z(n_redshift, redshifts.data(), log10_turnovers_mcg.data(),
-                                out_sfrd.data(), out_sfrd_mini.data());
+              get_unconditional_sfrd(n_redshift, redshifts.data(), log10_turnovers_acg.data(),
+                                     log10_turnovers_mcg.data(), out_sfrd_acg.data(),
+                                     out_sfrd_mcg.data());
           });
 
-    m.def("get_global_Nion_z",
-          [](nb::ndarray<double> redshifts, nb::ndarray<double> log10_turnovers_mcg,
-             nb::ndarray<double> out_nion, nb::ndarray<double> out_nion_mini) {
+    m.def("get_unconditional_nion",
+          [](nb::ndarray<double> redshifts, nb::ndarray<double> log10_turnovers_acg,
+             nb::ndarray<double> log10_turnovers_mcg, nb::ndarray<double> out_nion_acg,
+             nb::ndarray<double> out_nion_mcg) {
               size_t n_redshift = redshifts.size();
-              if (log10_turnovers_mcg.size() != n_redshift || out_nion.size() != n_redshift ||
-                  out_nion_mini.size() != n_redshift) {
+              if (log10_turnovers_acg.size() != n_redshift ||
+                  log10_turnovers_mcg.size() != n_redshift || out_nion_acg.size() != n_redshift ||
+                  out_nion_mcg.size() != n_redshift) {
                   throw std::runtime_error("Array sizes do not match the number of redshifts.");
               }
-              get_global_Nion_z(n_redshift, redshifts.data(), log10_turnovers_mcg.data(),
-                                out_nion.data(), out_nion_mini.data());
+              get_unconditional_nion(n_redshift, redshifts.data(), log10_turnovers_acg.data(),
+                                     log10_turnovers_mcg.data(), out_nion_acg.data(),
+                                     out_nion_mcg.data());
           });
 
-    m.def("get_conditional_FgtrM",
+    m.def("get_conditional_fcoll_eps",
           [](double redshift, double R, nb::ndarray<double> densities,
              nb::ndarray<double> out_fcoll, nb::ndarray<double> out_dfcoll) {
               size_t n_densities = densities.size();
               if (out_fcoll.size() != n_densities || out_dfcoll.size() != n_densities) {
                   throw std::runtime_error("Array sizes do not match the number of densities.");
               }
-              get_conditional_FgtrM(redshift, R, n_densities, densities.data(), out_fcoll.data(),
-                                    out_dfcoll.data());
+              get_conditional_fcoll_eps(redshift, R, n_densities, densities.data(),
+                                        out_fcoll.data(), out_dfcoll.data());
           });
 
-    m.def("get_conditional_SFRD", [](double redshift, double R, nb::ndarray<double> densities,
-                                     double log10_mturns_mini, nb::ndarray<double> out_sfrd,
-                                     nb::ndarray<double> out_sfrd_mini) {
-        size_t n_densities = densities.size();
-        if (out_sfrd.size() != n_densities || out_sfrd_mini.size() != n_densities) {
-            throw std::runtime_error("Array sizes do not match the number of densities.");
-        }
-        get_conditional_SFRD(redshift, R, n_densities, densities.data(), log10_mturns_mini,
-                             out_sfrd.data(), out_sfrd_mini.data());
-    });
+    m.def("get_conditional_sfrd",
+          [](double redshift, double R, nb::ndarray<double> densities, double log10_mturn_acg,
+             double log10_mturn_mcg, nb::ndarray<double> out_sfrd_acg,
+             nb::ndarray<double> out_sfrd_mcg) {
+              size_t n_densities = densities.size();
+              if (out_sfrd_acg.size() != n_densities || out_sfrd_mcg.size() != n_densities) {
+                  throw std::runtime_error("Array sizes do not match the number of densities.");
+              }
+              get_conditional_sfrd(redshift, R, n_densities, densities.data(), log10_mturn_acg,
+                                   log10_mturn_mcg, out_sfrd_acg.data(), out_sfrd_mcg.data());
+          });
 
-    m.def("get_conditional_Nion", [](double redshift, double R, nb::ndarray<double> densities,
-                                     double log10_mturn_acg, double log10_mturn_mcg,
-                                     nb::ndarray<double> out_nion,
-                                     nb::ndarray<double> out_nion_mini) {
-        size_t n_densities = densities.size();
-        if (out_nion.size() != n_densities || out_nion_mini.size() != n_densities) {
-            throw std::runtime_error("Array sizes do not match the number of densities.");
-        }
-        get_conditional_Nion(redshift, R, n_densities, densities.data(), log10_mturn_acg,
-                             log10_mturn_mcg, out_nion.data(), out_nion_mini.data());
-    });
+    m.def("get_conditional_nion",
+          [](double redshift, double R, nb::ndarray<double> densities, double log10_mturn_acg,
+             double log10_mturn_mcg, nb::ndarray<double> out_nion_acg,
+             nb::ndarray<double> out_nion_mcg) {
+              size_t n_densities = densities.size();
+              if (out_nion_acg.size() != n_densities || out_nion_mcg.size() != n_densities) {
+                  throw std::runtime_error("Array sizes do not match the number of densities.");
+              }
+              get_conditional_nion(redshift, R, n_densities, densities.data(), log10_mturn_acg,
+                                   log10_mturn_mcg, out_nion_acg.data(), out_nion_mcg.data());
+          });
 
-    m.def("get_conditional_Xray",
-          [](double redshift, double R, nb::ndarray<double> densities, double log10_mturns_mini,
-             nb::ndarray<double> out_xray) {
+    m.def("get_conditional_xray_emissivity",
+          [](double redshift, double R, nb::ndarray<double> densities, double log10_mturn_acg,
+             double log10_mturn_mcg, nb::ndarray<double> out_xray) {
               size_t n_densities = densities.size();
               if (out_xray.size() != n_densities) {
                   throw std::runtime_error("Array sizes do not match the number of densities.");
               }
-              get_conditional_Xray(redshift, R, n_densities, densities.data(), log10_mturns_mini,
-                                   out_xray.data());
+              get_conditional_xray_emissivity(redshift, R, n_densities, densities.data(),
+                                              log10_mturn_acg, log10_mturn_mcg, out_xray.data());
           });
 
     // Error framework testing
@@ -659,6 +798,7 @@ NB_MODULE(c_21cmfast, m) {
     });
     m.def("FunctionThatThrows", &FunctionThatThrows);
 
+    // Test outputs for specific models
     m.def("single_test_sample",
           [](unsigned long long int seed, nb::ndarray<float> conditions,
              nb::ndarray<float> cond_crd, double z_out, double z_in, nb::ndarray<int> out_n_tot,
@@ -683,26 +823,25 @@ NB_MODULE(c_21cmfast, m) {
               }
           });
 
+    // test_halo_props writes 11 properties per halo (EmissivityFields.c, test_halo_props).
     m.def("test_halo_props", [](double redshift, nb::ndarray<float> vcb_grid,
                                 nb::ndarray<float> J21_LW_grid, nb::ndarray<float> z_re_grid,
                                 nb::ndarray<float> Gamma12_ion_grid, nb::ndarray<float> halo_masses,
                                 nb::ndarray<float> halo_coords, nb::ndarray<float> star_rng,
                                 nb::ndarray<float> sfr_rng, nb::ndarray<float> xray_rng,
                                 nb::ndarray<float> halo_props_out) {
-        size_t n_halos = halo_masses.shape(0);
-        if (halo_coords.shape(0) != n_halos || halo_coords.shape(1) != 3 ||
-            star_rng.shape(0) != n_halos || sfr_rng.shape(0) != n_halos ||
-            xray_rng.shape(0) != n_halos || halo_props_out.shape(0) != n_halos ||
-            halo_props_out.shape(1) != 12) {
-            throw std::runtime_error(
-                "Input/output arrays must have the same shape as the number of halos. halo_coords "
-                "shape: " +
-                std::to_string(halo_coords.shape(0)) + "x" + std::to_string(halo_coords.shape(1)) +
-                ", " + "halo_masses shape: " + std::to_string(halo_masses.shape(0)) + ", " +
-                "star_rng shape: " + std::to_string(star_rng.shape(0)) + ", " +
-                "sfr_rng shape: " + std::to_string(sfr_rng.shape(0)) + ", " +
-                "halo_props_out shape: " + std::to_string(halo_props_out.shape(0)) + "x" +
-                std::to_string(halo_props_out.shape(1)));
+        const size_t n_props = 11;
+        size_t n_halos = halo_masses.size();
+        if (halo_coords.size() != 3 * n_halos || star_rng.size() != n_halos ||
+            sfr_rng.size() != n_halos || xray_rng.size() != n_halos ||
+            halo_props_out.size() != n_props * n_halos) {
+            throw std::runtime_error("test_halo_props: array sizes do not match " +
+                                     std::to_string(n_halos) + " halos: halo_coords " +
+                                     std::to_string(halo_coords.size()) + " (want 3 per halo)" +
+                                     ", star_rng " + std::to_string(star_rng.size()) +
+                                     ", sfr_rng " + std::to_string(sfr_rng.size()) + ", xray_rng " +
+                                     std::to_string(xray_rng.size()) + ", halo_props_out " +
+                                     std::to_string(halo_props_out.size()) + " (want 11 per halo)");
         }
         int status = test_halo_props(redshift, vcb_grid.data(), J21_LW_grid.data(),
                                      z_re_grid.data(), Gamma12_ion_grid.data(), n_halos,
@@ -726,6 +865,17 @@ NB_MODULE(c_21cmfast, m) {
         }
     });
 
+    // Multiple-scattering filter helpers (used by tests/test_filtering.py)
+    m.def("compute_mu_for_multiple_scattering", &compute_mu_for_multiple_scattering);
+    m.def("compute_eta_for_multiple_scattering", &compute_eta_for_multiple_scattering);
+    m.def("hyper_2F3", &hyper_2F3);
+    m.def("test_alpha_for_multiple_scattering", &test_alpha_for_multiple_scattering);
+    m.def("test_beta_for_multiple_scattering", &test_beta_for_multiple_scattering);
+    m.def("test_alpha_for_multiple_scattering_straight_line_limit",
+          &test_alpha_for_multiple_scattering_straight_line_limit);
+    m.def("test_beta_for_multiple_scattering_straight_line_limit",
+          &test_beta_for_multiple_scattering_straight_line_limit);
+
     // Functions required to access cosmology & mass functions directly
     m.def("dicke", &dicke);
     m.def("sigma_z0", &sigma_z0);
@@ -734,9 +884,19 @@ NB_MODULE(c_21cmfast, m) {
     m.def("power_in_vcb", &power_in_vcb);
     m.def("get_delta_crit", &get_delta_crit);
     m.def("atomic_cooling_threshold", &atomic_cooling_threshold);
+    m.def("molecular_cooling_threshold_with_feedbacks",
+          &molecular_cooling_threshold_with_feedbacks);
+    m.def("reionization_feedback", &reionization_feedback);
     m.def("unconditional_hmf", &unconditional_hmf);
     m.def("conditional_hmf", &conditional_hmf);
     m.def("expected_nhalo", &expected_nhalo);
+    // compute_mturns returns the two turnover masses (ACG, MCG) as a tuple instead of
+    // writing them through pointers.
+    m.def("compute_mturns", [](double z, float J_21_LW, float vcb, float Gamma12, float z_reion) {
+        float M_turn_acg, M_turn_mcg;
+        compute_mturns(z, J_21_LW, vcb, Gamma12, z_reion, &M_turn_acg, &M_turn_mcg);
+        return nb::make_tuple(M_turn_acg, M_turn_mcg);
+    });
 
     m.def(
         "get_config_settings", []() -> ConfigSettings& { return config_settings; },

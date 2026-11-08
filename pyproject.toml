@@ -6,7 +6,7 @@ license-files = ["LICENSE"]
 description="A semi-numerical cosmological simulation code for the 21cm signal"
 authors=[ {name = "The 21cmFAST coredev team" ,email = "21cmfast.coredev@gmail.com"}]
 readme= {file = "README.rst", content-type = "text/x-rst" }
-requires-python=">=3.11"
+requires-python=">=3.12"
 classifiers=[
     # complete classifier list: http://pypi.python.org/pypi?%3Aaction=list_classifiers
     "Development Status :: 5 - Production/Stable",
@@ -15,7 +15,6 @@ classifiers=[
     "Operating System :: POSIX",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
@@ -33,22 +32,27 @@ dependencies=[
         "cosmotile>=0.2.5",
         "attrs",
         "tqdm",
-        "classy",
+        # classy 3.4.0.0 on PyPI is a broken sdist (missing the C sources), so cap it
+        "classy>=3.3.4,<3.4",
         "cyclopts",
         "tomlkit",
-        "hmf",
+        "hmf>=3.6.2",
+        "deprecation",
+        "packaging",
 ]
 
 [project.optional-dependencies]
 tests = [
     "clang-format",
     "clang-tidy",
+    "mpmath",
+    "hmf>=3.6.2",
     "pre-commit",
     "pytest>=5.0",
     "pytest-cov",
     "tox",
     "pytest-remotedata>=0.3.2",
-    "powerbox",
+    "powerbox>=1.0.0",
     "pytest-plt",
     "pytest-benchmark",
     "tyro",
@@ -67,13 +71,14 @@ docs = [
 dev = [
     "clang-format",
     "clang-tidy",
-    "hmf",
+    "mpmath",
+    "hmf>=3.6.2",
     "pre-commit",
     "pytest>=5.0",
     "pytest-cov",
     "tox",
     "pytest-remotedata>=0.3.2",
-    "powerbox",
+    "powerbox>=1.0.0",
     "pytest-plt",
     "pytest-benchmark",
     "tyro",
@@ -95,7 +100,7 @@ Issues="https://github.com/21cmFAST/21cmFAST/issues"
 Changelog="https://github.com/21cmFAST/21cmFAST/releases"
 
 [project.scripts]
-21cmfast = "py21cmfast.cli:main"
+21cmfast = "py21cmfast.cli:app"
 
 [build-system]
 build-backend = 'mesonpy'
@@ -181,6 +186,11 @@ ignore = [
     "D103",  # ignore missing docstring in tests
     "DTZ",   # ignore datetime in tests
     "T",     # print statements
+    # `pytest.fixture` is listed in lint.pydocstyle.property-decorators (so that
+    # fixtures get the relaxed docstring treatment properties get), but that
+    # option is also consulted by PLR0206, which then wrongly treats pytest
+    # fixtures as properties and flags their (perfectly normal) parameters.
+    "PLR0206",
 ]
 "devel/*.py" = [
   "T",
