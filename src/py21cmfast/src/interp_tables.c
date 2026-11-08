@@ -1360,10 +1360,16 @@ double evaluate_dsigma_square_dm(double lnM) {
 }
 
 // Accessor function for the GPU SpinTemp kernel to access table.
-RGTable1D_f *get_SFRD_conditional_table(void) { return &SFRD_conditional_table; }
+// Since the merge of upstream v4.3.1 nothing calls the GPU SFRD kernel (upstream evaluates the
+// conditional SFRD per cell in EmissivityFields.c and filters the result afterwards), so this
+// accessor only keeps SpinTemperatureBox.cu linking until that stage is re-ported.
+RGTable1D_f *get_SFRD_conditional_table(void) { return &SFRD_conditional_table1D_acg; }
 
 // Accessor function for the GPU Ionisation kernel to access table.
-RGTable1D_f *get_Nion_conditional_table1D(void) { return &Nion_conditional_table1D; }
+// Since the merge of upstream v4.3.1 nothing calls the GPU collapsed-fraction kernel (upstream's
+// ionisation uses the two-population conditional tables), so this accessor only keeps
+// IonisationBox.cu linking until that stage is re-ported.
+RGTable1D_f *get_Nion_conditional_table1D(void) { return &Nion_conditional_table1D_acg; }
 
 // Accessor function for GPU memory allocation functions to access nbins.
 int get_nbins(void) { return NDELTA; }
@@ -1371,7 +1377,9 @@ int get_nbins(void) { return NDELTA; }
 // todo: only return when it's been initialized
 RGTable1D *GetNhaloTable() { return &Nhalo_table; }
 
-RGTable1D *GetMcollTable() { return &Mcoll_table; }
+// upstream renamed Mcoll_table to Fcoll_table; the contents (fcoll_conditional, formerly
+// Mcoll_Conditional) are unchanged
+RGTable1D *GetMcollTable() { return &Fcoll_table; }
 
 RGTable2D *GetNhaloInvTable() { return &Nhalo_inv_table; }
 

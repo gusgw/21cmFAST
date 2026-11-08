@@ -213,10 +213,11 @@ void calculate_fcoll_grid_gpu(
   LOG_DEBUG("Fcoll sum reduced to single value by thrust::reduce operation.");
 
   // Copy results from device to host
-  // BUG #3 FIX: Copy d_Fcoll to box->unnormalised_nion (not box->Fcoll which doesn't exist)
-  CALL_CUDA(cudaMemcpy(box->unnormalised_nion, d_Fcoll, sizeof(float) * hii_tot_num_pixels,
-                       cudaMemcpyDeviceToHost));
-  LOG_INFO("Fcoll copied from device to host (box->unnormalised_nion).");
+  // BUG #3 FIX: Copy d_Fcoll to box->nion_conditional_filtered_acg (upstream's name for the
+  // former unnormalised_nion; not box->Fcoll which doesn't exist)
+  CALL_CUDA(cudaMemcpy(box->nion_conditional_filtered_acg, d_Fcoll,
+                       sizeof(float) * hii_tot_num_pixels, cudaMemcpyDeviceToHost));
+  LOG_INFO("Fcoll copied from device to host (box->nion_conditional_filtered_acg).");
 
   CALL_CUDA(cudaMemcpy(h_deltax_filtered, d_deltax_filtered,
                        sizeof(fftwf_complex) * hii_kspace_num_pixels,

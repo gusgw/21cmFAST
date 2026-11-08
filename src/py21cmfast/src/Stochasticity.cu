@@ -459,6 +459,10 @@ __device__ void stoc_set_consts_cond(struct HaloSamplingConstants *const_struct,
                               const_struct->lnM_max_tb, const_struct->M_cond, const_struct->sigma_cond, const_struct->delta);
         m_exp = EvaluateMcoll(const_struct->cond_val, const_struct->growth_out, const_struct->lnM_min,
                               const_struct->lnM_max_tb, const_struct->M_cond, const_struct->sigma_cond, const_struct->delta);
+        // NOTE: since the merge of upstream v4.3.1 the Nhalo table holds the number per unit
+        // volume (upstream's nhalo_conditional multiplies by RHOcrit * OMm), so expected_N here
+        // is RHOcrit * OMm times the number of halos. Nothing on the device reads expected_N;
+        // divide by the host's RHOcrit * OMm before using it.
         const_struct->expected_N = n_exp * const_struct->M_cond;
         const_struct->expected_M = m_exp * const_struct->M_cond;
     }

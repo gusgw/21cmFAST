@@ -164,12 +164,14 @@ double get_max_nhalo(struct HaloSamplingConstants *const_struct, float *halo_mas
     int idx_max = cblas_isamax(size, halo_masses, 1);
     float mass_max = halo_masses[idx_max];
     double ln_mm = log(mass_max);
-    double sigma_cond = EvaluateSigma(ln_mm);
+    double sigma_cond = evaluate_sigma(ln_mm);
     double delta = get_delta_crit(matter_options_global->HMF, sigma_cond, const_struct->growth_in) /
                    const_struct->growth_in * const_struct->growth_out;
-    int n_exp = EvaluateNhalo(ln_mm, const_struct->growth_out, const_struct->lnM_min,
-                              const_struct->lnM_max_tb, mass_max, sigma_cond, delta);
-    double expected_N = n_exp * mass_max;
+    int n_exp = evaluate_nhalo_conditional(ln_mm, const_struct->growth_out, const_struct->lnM_min,
+                                           const_struct->lnM_max_tb, mass_max, sigma_cond, delta);
+    // upstream's nhalo_conditional is per unit volume (scaled by RHOcrit * OMm), as in
+    // stoc_set_consts_cond
+    double expected_N = n_exp * mass_max / (RHOcrit * cosmo_params_global->OMm);
     return expected_N;
 }
 
