@@ -139,6 +139,12 @@ void filter_box_gpu(fftwf_complex *box, int box_dim[3], int filter_type, float R
     // without requiring us to port multi-scattering to CUDA for this merge. R_star is
     // otherwise unused on the GPU path.
     if (filter_type == 5) {
+        static bool cpu_fallback_logged = false;
+        if (!cpu_fallback_logged) {
+            LOG_WARNING("GPU build: the multiple-scattering filter (filter type 5) runs on the "
+                        "CPU; it has no GPU kernel.");
+            cpu_fallback_logged = true;
+        }
         filter_box_cpu(box, box_dim, filter_type, R, R_param, R_star);
         return;
     }
