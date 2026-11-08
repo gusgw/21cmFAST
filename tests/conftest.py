@@ -59,7 +59,7 @@ def _gpu_available():
         return False
 
 
-def pytest_collection_modifyitems(config, items):
+def _skip_gpu_and_slow(config, items):
     """Auto-skip GPU tests if no GPU available or --skip-gpu specified."""
     skip_gpu = pytest.mark.skip(reason="GPU not available or --skip-gpu specified")
     skip_slow = pytest.mark.skip(reason="Skipped via --skip-slow")
@@ -83,12 +83,13 @@ SMALL_BOX_WARNING_FILTERS = (
 )
 
 
-def pytest_collection_modifyitems(items):
-    """Add the small-box filters to every test.
+def pytest_collection_modifyitems(config, items):
+    """Skip GPU and slow tests as requested, and add the small-box filters to every test.
 
-    As marks, they take precedence over ``-W error``; ``append=False`` lets
+    As marks, the filters take precedence over ``-W error``; ``append=False`` lets
     each test's own marks still override them.
     """
+    _skip_gpu_and_slow(config, items)
     for item in items:
         for warning_filter in SMALL_BOX_WARNING_FILTERS:
             item.add_marker(
