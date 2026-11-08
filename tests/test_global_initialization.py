@@ -3,8 +3,8 @@
 from contextlib import contextmanager
 
 import numpy as np
+import py21cmfast.c_21cmfast as lib
 import pytest
-from py21cmfast.c_21cmfast import lib
 
 from py21cmfast import Coeval, InputParameters, run_coeval
 from py21cmfast.drivers import _global_initialization
