@@ -261,12 +261,9 @@ def compute_mturns(
                 f"Got {redshifts_shape} and {current_shape}."
             )
 
-    M_turn_acg_ffi = ffi.new("float *")
-    M_turn_mcg_ffi = ffi.new("float *")
-
     def _scalar_call(z, j, v, g, zr):
-        lib.compute_mturns(z, j, v, g, zr, M_turn_acg_ffi, M_turn_mcg_ffi)
-        return M_turn_acg_ffi[0], M_turn_mcg_ffi[0]
+        # The nanobind binding returns (M_turn_acg, M_turn_mcg) as a tuple.
+        return lib.compute_mturns(z, j, v, g, zr)
 
     vfunc = np.vectorize(_scalar_call, otypes=[np.float32, np.float32])
     M_turn_acg, M_turn_mcg = vfunc(
@@ -408,29 +405,22 @@ def compute_luminosity_function(
     Muvfunc_acg = np.zeros((len(redshifts), nbins))
     Mhfunc_acg = np.zeros((len(redshifts), nbins))
 
-    c_Muvfunc_acg = ffi.cast("double *", ffi.from_buffer(Muvfunc_acg))
-    c_Mhfunc_acg = ffi.cast("double *", ffi.from_buffer(Mhfunc_acg))
-    c_lfunc_acg = ffi.cast("double *", ffi.from_buffer(lfunc_acg))
-
     lfunc_mcg = np.zeros((len(redshifts), nbins))
     Muvfunc_mcg = np.zeros((len(redshifts), nbins))
     Mhfunc_mcg = np.zeros((len(redshifts), nbins))
 
-    c_Muvfunc_mcg = ffi.cast("double *", ffi.from_buffer(Muvfunc_mcg))
-    c_Mhfunc_mcg = ffi.cast("double *", ffi.from_buffer(Mhfunc_mcg))
-    c_lfunc_mcg = ffi.cast("double *", ffi.from_buffer(lfunc_mcg))
-
     if component in ("both", "acg"):
         # Run the C code
+        # nanobind: (component, nbins, ...); the redshift count is the array's length
         errcode = lib.ComputeLF(
             1,
-            len(redshifts),
-            ffi.cast("double *", ffi.from_buffer(redshifts)),
-            ffi.cast("double *", ffi.from_buffer(mturns_acg)),
-            ffi.cast("double *", ffi.from_buffer(mturns_mcg)),
-            c_Muvfunc_acg,
-            c_Mhfunc_acg,
-            c_lfunc_acg,
+            nbins,
+            redshifts,
+            mturns_acg,
+            mturns_mcg,
+            Muvfunc_acg,
+            Mhfunc_acg,
+            lfunc_acg,
         )
 
         _process_exitcode(
@@ -444,15 +434,16 @@ def compute_luminosity_function(
 
     if component in ("both", "mcg"):
         # Run the C code
+        # nanobind: (component, nbins, ...); the redshift count is the array's length
         errcode = lib.ComputeLF(
             2,
-            len(redshifts),
-            ffi.cast("double *", ffi.from_buffer(redshifts)),
-            ffi.cast("double *", ffi.from_buffer(mturns_acg)),
-            ffi.cast("double *", ffi.from_buffer(mturns_mcg)),
-            c_Muvfunc_mcg,
-            c_Mhfunc_mcg,
-            c_lfunc_mcg,
+            nbins,
+            redshifts,
+            mturns_acg,
+            mturns_mcg,
+            Muvfunc_mcg,
+            Mhfunc_mcg,
+            lfunc_mcg,
         )
 
         _process_exitcode(
@@ -780,12 +771,11 @@ def evaluate_SFRD_z(
     sfrd_mcg = np.zeros_like(redshifts)
 
     lib.get_unconditional_sfrd(
-        redshifts.size,
-        ffi.cast("double *", ffi.from_buffer(redshifts)),
-        ffi.cast("double *", ffi.from_buffer(log10mturns_acg)),
-        ffi.cast("double *", ffi.from_buffer(log10mturns_mcg)),
-        ffi.cast("double *", ffi.from_buffer(sfrd_acg)),
-        ffi.cast("double *", ffi.from_buffer(sfrd_mcg)),
+        redshifts,
+        log10mturns_acg,
+        log10mturns_mcg,
+        sfrd_acg,
+        sfrd_mcg,
     )
     if not inputs.astro_options.USE_MCGS:
         sfrd_mcg = None
@@ -850,12 +840,11 @@ def evaluate_Nion_z(
     nion_mcg = np.zeros_like(redshifts)
 
     lib.get_unconditional_nion(
-        redshifts.size,
-        ffi.cast("double *", ffi.from_buffer(redshifts)),
-        ffi.cast("double *", ffi.from_buffer(log10mturns_acg)),
-        ffi.cast("double *", ffi.from_buffer(log10mturns_mcg)),
-        ffi.cast("double *", ffi.from_buffer(nion_acg)),
-        ffi.cast("double *", ffi.from_buffer(nion_mcg)),
+        redshifts,
+        log10mturns_acg,
+        log10mturns_mcg,
+        nion_acg,
+        nion_mcg,
     )
 
     if not inputs.astro_options.USE_MCGS:
@@ -935,12 +924,11 @@ def evaluate_SFRD_cond(
     lib.get_conditional_sfrd(
         redshift,
         radius,
-        densities.size,
-        ffi.cast("double *", ffi.from_buffer(densities)),
+        densities,
         log10mturn_acg,
         log10mturn_mcg,
-        ffi.cast("double *", ffi.from_buffer(sfrd_acg)),
-        ffi.cast("double *", ffi.from_buffer(sfrd_mcg)),
+        sfrd_acg,
+        sfrd_mcg,
     )
 
     if not inputs.astro_options.USE_MCGS:
@@ -1024,8 +1012,8 @@ def evaluate_Nion_cond(
         densities,
         log10mturn_acg,
         log10mturn_mcg,
-        ffi.cast("double *", ffi.from_buffer(nion_acg)),
-        ffi.cast("double *", ffi.from_buffer(nion_mcg)),
+        nion_acg,
+        nion_mcg,
     )
 
     if not inputs.astro_options.USE_MCGS:
@@ -1102,11 +1090,10 @@ def evaluate_Xray_cond(
     lib.get_conditional_xray_emissivity(
         redshift,
         radius,
-        densities.size,
-        ffi.cast("double *", ffi.from_buffer(densities)),
+        densities,
         log10mturn_acg,
         log10mturn_mcg,
-        ffi.cast("double *", ffi.from_buffer(xray_emissivity)),
+        xray_emissivity,
     )
 
     return xray_emissivity
@@ -1136,7 +1123,9 @@ def sample_halos_from_conditions(
     exp_M = np.zeros(n_cond).astype("f8")
     exp_N = np.zeros(n_cond).astype("f8")
     halomass_out = np.zeros(buffer_size).astype("f4")
-    halocrd_out = np.zeros((buffer_size, 3)).astype("i4")
+    # float32, as single_test_sample declares; an int32 array would be converted into a
+    # temporary copy by nanobind (upstream reinterprets an int buffer through a float cast).
+    halocrd_out = np.zeros((buffer_size, 3)).astype("f4")
 
     lib.single_test_sample(
         inputs.random_seed,
@@ -1269,11 +1258,13 @@ def convert_halo_properties(
     z_re_grid = z_re_grid.astype("f4")
     Gamma12_grid = Gamma12_grid.astype("f4")
 
-    halo_masses = halo_masses.reshape(n_halos).astype("f4")
-    halo_coords = halo_coords.reshape(n_halos, 3).astype("f4")
-    star_rng = star_rng.reshape(n_halos).astype("f4")
-    sfr_rng = sfr_rng.reshape(n_halos).astype("f4")
-    xray_rng = xray_rng.reshape(n_halos).astype("f4")
+    # The nanobind binding checks the sizes, so the arrays keep their shapes and the
+    # outputs below are returned in the shape of the input halo_masses, as upstream.
+    halo_masses = halo_masses.astype("f4")
+    halo_coords = halo_coords.astype("f4")
+    star_rng = star_rng.astype("f4")
+    sfr_rng = sfr_rng.astype("f4")
+    xray_rng = xray_rng.astype("f4")
 
     lib.test_halo_props(
         redshift,
