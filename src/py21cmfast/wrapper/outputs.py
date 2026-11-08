@@ -118,7 +118,6 @@ class OutputStruct(ABC):
     _c_compute_function = None
     _compat_hash = _HashType.full
 
-
     inputs: InputParameters = attrs.field(
         validator=attrs.validators.instance_of(InputParameters)
     )

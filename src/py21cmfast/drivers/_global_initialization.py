@@ -20,6 +20,7 @@ from contextlib import AbstractContextManager, contextmanager
 import attrs
 
 import py21cmfast.c_21cmfast as lib
+
 from ..wrapper.inputs import InputParameters
 from ._param_config import _OutputStructComputationInspect
 
