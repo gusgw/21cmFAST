@@ -170,6 +170,13 @@ void testCondenseDeviceArray()
     cudaFree(d_array);
 }
 
+// thrust::identity was removed in CCCL 3.x (CUDA 13).  This local functor has
+// the same effect in the copy_if below: each int mask value is converted to
+// float and tested for non-zero.  It compiles with CUDA 12 and CUDA 13.
+struct IdentityFloat {
+    __host__ __device__ float operator()(const float &x) const { return x; }
+};
+
 // todo: add more tests to check with large number of input; fix the type mismatch (int, ull)
 int filterWithMask(float *d_data, int *d_mask, int original_size)
 {
@@ -178,7 +185,7 @@ int filterWithMask(float *d_data, int *d_mask, int original_size)
     thrust::device_ptr<int> d_mask_ptr(d_mask);
 
     // Use the mask to select only elements that correspond to a value of 1 in the mask
-    auto end = thrust::copy_if(d_data_ptr, d_data_ptr + original_size, d_mask_ptr, d_data_ptr, thrust::identity<float>());
+    auto end = thrust::copy_if(d_data_ptr, d_data_ptr + original_size, d_mask_ptr, d_data_ptr, IdentityFloat());
 
     // Calculate the new valid size after filtering
     int valid_size = end - d_data_ptr;
