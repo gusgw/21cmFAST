@@ -230,3 +230,83 @@ wrapper takes array lengths from the arrays, as before the merge):
 - `test_halo_props` checks for 11 output properties per halo, as upstream's C now writes.
 - `ConfigSettings.set_external_table_path` and `set_wisdoms_path` raise `ValueError` for a path of
   200 characters or more instead of overrunning the C buffer.
+
+## The Python layer (commits 7cb59fef to 0e2a63ed)
+
+- `wrapper/cfuncs.py`: the 31 CFFI uses are gone. `compute_mturns` takes the tuple the binding
+  returns; `ComputeLF`, `get_unconditional_sfrd`/`nion`, `get_conditional_sfrd`/`nion` and
+  `get_conditional_xray_emissivity` get numpy arrays and no counts. The `ComputeLF` calls had their
+  first two arguments wrong after conflict resolution (component, number of redshifts); the binding
+  wants component, then `nbins`. `convert_halo_properties` returns its outputs in the shape of the
+  input `halo_masses` again, as upstream does, and `evaluate_halo_sample`'s coordinate buffer is
+  float32, as `single_test_sample` declares.
+- `_cfg.py`: `Config._c_string_buffers` (CFFI buffers for the path pointers) removed; the nanobind
+  setters copy into `char[200]` buffers. `global_evolution.py` no longer imports the C module it
+  does not use.
+- Tests: `test_dft.py` and `test_global_initialization.py` import the nanobind module as
+  `import py21cmfast.c_21cmfast as lib` (precedent `45f82a45`). `test_utils.py`'s test of
+  `_utils.asarray` is removed, because the nanobind line has no `asarray` (the bindings take and
+  return numpy arrays).
+- `tests/conftest.py`: the merge had left two `pytest_collection_modifyitems` hooks, ours (GPU and
+  slow skips) and upstream's (small-box warning filters); the second replaced the first, so
+  `--skip-gpu` and `--skip-slow` did nothing. One hook now does both.
+- Left as upstream has it: `outputs.py` `_remove_array` calls `lib.free` when an array's
+  `c_memory` flag is set; nothing sets that flag, in upstream or here, so the branch never runs.
+
+## Checks of the CPU build C-0e2a63ed (2026-11-08)
+
+Built with `build/build.sh --tree new-0e2a63ed --flavour C --jobs 4`; `verify-build.sh` passed,
+including `BINDINGS: PASS (0 known gaps)`. The build needed a workaround for a harness fault: the
+test in `build/lib/common.sh` that chooses Python 3.12 greps `setup.py` and `pyproject.toml`
+together and fails when `setup.py` is missing, so a stand-in `grep` on `PATH` dropped the missing
+`setup.py` argument (and changed nothing else); with it build.sh chose Python 3.12.15.
+
+**Sweep against upstream** (`run/dispatch.sh --profile standard --tree 0e2a63ed --u0 v4.3.1
+--legs main,cpu`, then `verify/compare.sh`): park19, latest, Munoz21, simple and latest-discrete,
+coeval and lightcone, tiny and small (batches `20261108_160106` and `20261108_160226`). Every leg
+succeeded and the overall verdict is PASS. Outside the halo-sampling template the largest
+differences are the known velocity factor from `-march=native` (rms ratio 3.68e-5 in `velocity_z`
+at z = 12, limit 5e-4), 1.1e-5 to 1.8e-5 in the lightcone brightness temperature (which carries
+the velocities; C-bind against U0 at `094ad186` gave 1.0e-5), and at most 3.8e-6 in the coeval
+brightness temperature. Density (at most 3.4e-7), neutral fraction (4.9e-7) and kinetic
+temperature (2.4e-7) are at the noise floor; the spin temperature is too (at most 8.6e-7) except
+in Munoz21, which uses the relative velocities (1.3e-6 at z = 12, tiny). The harness labels most C-against-U0 rows "EXPECTED: unbound_flags", because
+`verify/known-defects.tsv` attributes that defect to every descendant of `009f23b7`; on this line
+the flags are bound, so the label is wrong (a harness change).
+
+latest-discrete at small size differs cell by cell (brightness temperature rms ratio up to 0.34 in
+the coeval, 0.99 in one lightcone slice). The halo catalogues show why: the first differences are
+single float32 roundings (halo 5 at z = 23.68: 129577072 against 129577080 solar masses), after
+which the sampler's discrete choices and the shared random stream diverge; at tiny size the halo
+counts stay identical and the fields agree. `verify/ensemble.py halo` passes all four
+latest-discrete legs (coeval and lightcone, tiny and small: 196, 127, 268 and 247 tests, none
+failed), so both builds sample the same halo distribution.
+
+**Upstream's test suite** (`test/run-tests.sh --mode cpu`, upstream's tolerances; run ids
+`20261108T165920`, `20261108T170344`, `20261108T171615`, `20261108T173852` under
+`harness/work/tests/`):
+
+| Suite | C-0e2a63ed | U0-v4.3.1 |
+|---|---|---|
+| unit | 1464 passed, 6 failed, 83 skipped, 65 xfailed | 1471 passed, 72 skipped, 65 xfailed |
+| integration | 52 failed | 52 passed |
+
+Every difference is explained:
+
+- 11 more skips: our GPU parity tests, absent upstream, skipped on a CPU build.
+- One test fewer: the removed `asarray` test.
+- 52 integration failures and `test_cli.py::TestPRFeature::test_simple_run_through`: all raise
+  `AttributeError: 'list' object has no attribute 'power'`. The C venv has powerbox 0.8.2 (from the
+  harness's `env/requirements/build-py312.txt`), and the tests need powerbox 1.0.0 (our
+  `pyproject.toml` test extras say `powerbox>=1.0.0`); U0-v4.3.1 got powerbox 1.0.0 and attrs
+  26.1.0 with its test packages. Run with those two packages first on `PYTHONPATH` (copied from
+  U0-v4.3.1, otherwise the same pytest command), the integration file gives 52 passed, with every
+  loosened global check inside upstream's 1e-3 (largest 6.0e-4), and `test_cli.py` 56 passed.
+- 5 failures of `test_filtering.py::test_MS_filter` with `R_star = 1e-3` (R = 1.5 for n = 2, 4, 6,
+  8, and R = 5 for n = 2): an upstream test defect. Upstream passes a float64 array through
+  `ffi.cast("float *", ...)`, so the C code reads float64 memory as float32; the filtered boxes are
+  then full of NaN in both filters, and `assert_allclose` counts NaN against NaN as equal. With
+  float32 input, as our test passes, U0-v4.3.1 fails the same five cases by the same amounts as
+  C-0e2a63ed (max |SL - MS| 2.0e-3, 3.3e-4, 6.6e-4, 3.6e-4 and 2.0e-4 against atol 1e-4).
+
+`test/check-venv.sh --venv C-0e2a63ed`: bindings PASS, first-ts PASS.
