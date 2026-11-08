@@ -205,3 +205,28 @@ gcc 16.2.1, CUDA 13.4 for `sm_120`, `-j4`. Script and logs under
   `from py21cmfast.c_21cmfast import lib`, which fails with the nanobind module.
 - `tests/data/gpu_parity_reference/*.npz` were produced by the pre-merge physics and will need
   regenerating once the GPU build runs.
+
+## The binding re-port (commit e3c2a47c)
+
+`_wrapper.cpp` now binds every field of the 18 structs in `InputParameters.h` and
+`OutputStructs.h` (230 fields) and all 71 functions in `_functionprototypes_wrapper.h`, with no
+gaps; the harness's `build/check-bindings.py --tree merge` reports `BINDINGS: PASS (0 known
+gaps)`. Scalars are bound read-write; pointer fields have a `set_<name>` setter taking an
+ndarray of the element type the C struct declares (`double` for the `RadiationFieldsSetup`
+tables and all of `RadiationFields`, `int` for `m_xHII_low_box`, `float` elsewhere).
+
+Calling conventions the Python layer must use, where they differ from upstream's CFFI calls (the
+wrapper takes array lengths from the arrays, as before the merge):
+
+- `ComputeLF(component, nbins, z_LF, M_TURNs_ACG, M_TURNs_MCG, M_uv_z, M_h_z, log10phi)`, all
+  arrays float64 and the three outputs of `len(z_LF) * nbins` elements; returns the C status code.
+- `compute_mturns(z, J_21_LW, vcb, Gamma12, z_reion)` returns the tuple
+  `(M_turn_acg, M_turn_mcg)` instead of writing through two `float *`.
+- `get_unconditional_sfrd` and `get_unconditional_nion(redshifts, log10_turnovers_acg,
+  log10_turnovers_mcg, out_acg, out_mcg)`; `get_conditional_fcoll_eps(z, R, densities, out_fcoll,
+  out_dfcoll)`; `get_conditional_sfrd` and `get_conditional_nion(z, R, densities, log10_mturn_acg,
+  log10_mturn_mcg, out_acg, out_mcg)`; `get_conditional_xray_emissivity(z, R, densities,
+  log10_mturn_acg, log10_mturn_mcg, out_xray)`: no count arguments, float64 arrays.
+- `test_halo_props` checks for 11 output properties per halo, as upstream's C now writes.
+- `ConfigSettings.set_external_table_path` and `set_wisdoms_path` raise `ValueError` for a path of
+  200 characters or more instead of overrunning the C buffer.
