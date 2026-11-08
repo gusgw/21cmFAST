@@ -216,7 +216,7 @@ void filter_box_gpu(fftwf_complex *box, int box_dim[3], int filter_type, float R
 //TODO: set device constants here
 int test_filter_gpu(float *input_box, double R, double R_param, double R_star, int filter_flag,
                     double *result) {
-    int i,j,k;
+    int i,j,k,status;
     unsigned long long int ii, jj;
     int box_dim[3] = {
         simulation_options_global->HII_DIM,
@@ -227,37 +227,46 @@ int test_filter_gpu(float *input_box, double R, double R_param, double R_star, i
     fftwf_complex *box_unfiltered = (fftwf_complex *) fftwf_malloc(sizeof(fftwf_complex)*HII_KSPACE_NUM_PIXELS);
     fftwf_complex *box_filtered = (fftwf_complex *) fftwf_malloc(sizeof(fftwf_complex)*HII_KSPACE_NUM_PIXELS);
 
-    for (i=0; i<box_dim[0]; i++)
-        for (j=0; j<box_dim[1]; j++)
-            for (k=0; k<box_dim[2]; k++) {
-                ii = grid_index_general_d(i, j, k, box_dim);
-                jj = grid_index_fftw_r_d(i, j, k, box_dim);
-                *((float *)box_unfiltered + jj) = input_box[ii];
-            }
+    // The FFTs throw errors (e.g. missing FFTW wisdom since upstream v4.3.1), as in
+    // test_filter_cpu, so catch them here rather than unwinding into Python
+    Try {
+        for (i=0; i<box_dim[0]; i++)
+            for (j=0; j<box_dim[1]; j++)
+                for (k=0; k<box_dim[2]; k++) {
+                    ii = grid_index_general_d(i, j, k, box_dim);
+                    jj = grid_index_fftw_r_d(i, j, k, box_dim);
+                    *((float *)box_unfiltered + jj) = input_box[ii];
+                }
 
-    dft_r2c_cube(matter_options_global->USE_FFTW_WISDOM, simulation_options_global->HII_DIM, HII_D_PARA, simulation_options_global->N_THREADS, box_unfiltered);
+        dft_r2c_cube(matter_options_global->USE_FFTW_WISDOM, simulation_options_global->HII_DIM, HII_D_PARA, simulation_options_global->N_THREADS, box_unfiltered);
 
-    // Convert to CUDA complex type
-    cuFloatComplex* box_unfiltered_cu = reinterpret_cast<cuFloatComplex*>(box_unfiltered);
+        // Convert to CUDA complex type
+        cuFloatComplex* box_unfiltered_cu = reinterpret_cast<cuFloatComplex*>(box_unfiltered);
 
-    for(ii=0;ii<HII_KSPACE_NUM_PIXELS;ii++){
-        // box_unfiltered[ii] /= (double)HII_TOT_NUM_PIXELS;
-        box_unfiltered_cu[ii] = cuCdivf(box_unfiltered_cu[ii], make_cuFloatComplex((float)HII_TOT_NUM_PIXELS, 0.f));
+        for(ii=0;ii<HII_KSPACE_NUM_PIXELS;ii++){
+            // box_unfiltered[ii] /= (double)HII_TOT_NUM_PIXELS;
+            box_unfiltered_cu[ii] = cuCdivf(box_unfiltered_cu[ii], make_cuFloatComplex((float)HII_TOT_NUM_PIXELS, 0.f));
+        }
+
+        memcpy(box_filtered, box_unfiltered, sizeof(fftwf_complex) * HII_KSPACE_NUM_PIXELS);
+
+        filter_box_gpu(box_filtered, box_dim, filter_flag, R, R_param, R_star);
+
+        dft_c2r_cube(matter_options_global->USE_FFTW_WISDOM, simulation_options_global->HII_DIM, HII_D_PARA, simulation_options_global->N_THREADS, box_filtered);
+
+        for (i=0; i<box_dim[0]; i++)
+            for (j=0; j<box_dim[1]; j++)
+                for (k=0; k<box_dim[2]; k++) {
+                    ii = grid_index_general_d(i, j, k, box_dim);
+                    jj = grid_index_fftw_r_d(i, j, k, box_dim);
+                    result[ii] = *((float *)box_filtered + jj);
+                }
     }
-
-    memcpy(box_filtered, box_unfiltered, sizeof(fftwf_complex) * HII_KSPACE_NUM_PIXELS);
-
-    filter_box_gpu(box_filtered, box_dim, filter_flag, R, R_param, R_star);
-
-    dft_c2r_cube(matter_options_global->USE_FFTW_WISDOM, simulation_options_global->HII_DIM, HII_D_PARA, simulation_options_global->N_THREADS, box_filtered);
-
-    for (i=0; i<box_dim[0]; i++)
-        for (j=0; j<box_dim[1]; j++)
-            for (k=0; k<box_dim[2]; k++) {
-                ii = grid_index_general_d(i, j, k, box_dim);
-                jj = grid_index_fftw_r_d(i, j, k, box_dim);
-                result[ii] = *((float *)box_filtered + jj);
-            }
+    Catch(status) {
+        fftwf_free(box_unfiltered);
+        fftwf_free(box_filtered);
+        return (status);
+    }
 
     fftwf_free(box_unfiltered);
     fftwf_free(box_filtered);
