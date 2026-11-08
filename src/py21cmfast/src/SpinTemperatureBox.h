@@ -22,14 +22,8 @@ int ComputeTsBox(float redshift, float prev_redshift, PerturbedField *perturbed_
                  RadiationFields *radiation_fields, TsBox *previous_spin_temp,
                  InitialConditions *ini_boxes, TsBox *this_spin_temp);
 
-// pointers
-// --------------------------------------------------------------------------------------------------------
-void calculate_sfrd_from_grid(int R_ct, float *dens_R_grid, float *Mcrit_R_grid, float *sfrd_grid,
-                              float *sfrd_grid_mini, double *ave_sfrd, double *ave_sfrd_mini,
-                              unsigned int threadsPerBlock, float *d_y_arr, float *d_dens_R_grid,
-                              float *d_sfrd_grid, double *d_ave_sfrd_buf,
-                              struct ScalingConstants *sc);
-
+// GPU SFRD stage (SpinTemperatureBox.cu). Since the merge of upstream v4.3.1 these have no
+// caller: upstream removed calculate_sfrd_from_grid, which dispatched to them.
 unsigned int init_sfrd_gpu_data(float *dens_R_grid, float *sfrd_grid, unsigned long long num_pixels,
                                 unsigned int nbins, float **d_y_arr, float **d_dens_R_grid,
                                 float **d_sfrd_grid, double **d_ave_sfrd_buf);

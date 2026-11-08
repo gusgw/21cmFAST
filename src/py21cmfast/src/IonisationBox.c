@@ -1365,6 +1365,22 @@ int ComputeIonizedBox(float redshift, float prev_redshift, PerturbedField *pertu
         // Do each time to avoid Python garbage collection issues
         omp_set_num_threads(simulation_options_global->N_THREADS);
 
+#if USE_CUDA
+        // Before the merge of upstream v4.3.1 this configuration computed the collapsed-fraction
+        // grid on the GPU (calculate_fcoll_grid_gpu in IonisationBox.cu). Upstream's ionisation
+        // now uses the two-population conditional tables, which that kernel does not implement,
+        // so the CPU code is used until the kernel is re-ported.
+        static bool gpu_fallback_logged = false;
+        if (!gpu_fallback_logged &&
+            matter_options_global->SOURCE_MODEL == SOURCE_MODEL_E_INTEGRAL &&
+            !astro_options_global->USE_MCGS) {
+            LOG_WARNING(
+                "GPU build: the ionisation collapsed-fraction stage runs on the CPU; its GPU "
+                "kernel has not been ported to upstream v4.3.1 yet.");
+            gpu_fallback_logged = true;
+        }
+#endif
+
         index_huge ct;
 
         double global_xH;
