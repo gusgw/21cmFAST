@@ -392,3 +392,77 @@ not:
   same on G-3a49a6df. It uses relative velocities (CPU initial conditions) and the halo sampler, so
   the cause is the curand GPU halo sampling (F§1.4 #11), as for `sampler_ts`; it passes at the
   fork's 5e-2.
+
+## Adversarial check of the whole branch (2026-11-08)
+
+A last pass tried to break the claims above. Scripts and outputs are under
+`harness/tmp/p2-merge/m5/`.
+
+**Bindings, checked independently of `build/check-bindings.py`** (`m5/bindcheck.py`, run in
+C-b885a8e7 and G-b885a8e7). It parses every `typedef struct` in `InputParameters.h` and
+`OutputStructs.h` (18 structs, 230 fields), checks in `_wrapper.cpp` that every `def_rw` and every
+`set_` lambda names the same member of the same struct it is bound as, then pokes every field
+through the built module: scalars and enums are set to a distinctive value and read back, the two
+path buffers go through their `set_`/`get_` pair, and every pointer field's setter is called with an
+array of the C element type. It also checks that every array `outputs.py` allocates for a pointer
+field has the C element type (a mismatch would make nanobind convert into a temporary and leave the
+struct pointing at freed memory: 89 pointer fields, no mismatch), and that the default
+`InputParameters` of py21cmfast reaches every field of the five input structs (`cstruct` equals
+`cdict` for every C field, and no C field is missing from `cdict`). Result: no failure in either
+venv.
+
+**The four booleans reach the C code** (`m5/flags/`): `latest` at tiny size, seed 1, coeval at
+z = 8, run in U0-v4.3.1, C-b885a8e7 and G-b885a8e7, once as the template has it and once each with
+`USE_ADIABATIC_FLUCTUATIONS` off, `LYA_MULTIPLE_SCATTERING` on, `USE_METALLICITY` on and
+`USE_REIONIZATION_PHOTOHEATING_FEEDBACK` on. Each flag changes the fields by the same amount in C
+as in U0 (as rms of the change over the field's standard deviation: 6.0e-4 in the kinetic
+temperature for the adiabatic flag, 0.14 in the spin temperature for multiple scattering, 2.8 in
+the kinetic temperature for metallicity, 0.053 in the neutral fraction for photo-heating feedback,
+equal to four digits), and with each flag C agrees with U0 to 2.4e-7 to 5.2e-7. G changes by
+similar amounts and differs from C by its known L_FACTOR difference (7e-2 to 2e-1).
+
+**Python calls into the module** (`m5/libcalls.py`): all 64 `lib.X(...)` calls in
+`src/py21cmfast` and `tests` name a bound function with a matching argument count, except two that
+are upstream's own and unreachable: `outputs.py`'s `lib.free` (nothing sets `c_memory`) and
+`photoncons.get_photoncons_dz`, which passes three arguments to the four-argument
+`adjust_redshifts_for_photoncons` exactly as upstream does and has no caller.
+
+**Differences from upstream outside the GPU code and the binding layer.** Every C file except the
+GPU dispatch points and the headers' `extern "C"` guards is upstream's. The differences that remain
+were on our line before this merge and are unchanged by it:
+
+- `interpolation.c`: `allocate_RGTable2D` keeps the table in one flat block (so the GPU can copy
+  it), and `EvaluateRGTable1D_f` clamps an out-of-range index and prints `[OOB]` to stderr, where
+  upstream reads past the table. No log of any sweep under `harness/work` contains `[OOB]`, so the
+  clamp has not changed a result we have compared.
+- `cosmology.c`: `transfer_function_CLASS` sets its freed spline pointers to NULL and frees the
+  velocity spline whenever it exists, guarding against a double free.
+- `Stochasticity.c`: the GPU dispatch and the unused `get_max_nhalo`.
+- `photoncons.py`: the calibration's neutral-fraction list starts with 1.0, so that it has as many
+  entries as the redshift list (section on the Python layer above).
+- Tests: the fork's loosened tolerances (`_kw` in `test_halo_sampler.py`, rtol 5e-2 in
+  `test_integration_features.py`; issue #7), `test_exceptions.py` expecting `PhotonConsError`, a
+  subclass of upstream's `ParameterError`, and the removed `asarray` test.
+
+One defect was found and fixed: the `21cmfast` console script pointed at `py21cmfast.cli:main`,
+which does not exist, so the installed command failed with ImportError. It now points at
+`py21cmfast.cli:app`, as upstream's `setup.py` does (commit `Point the 21cmfast console script at
+cli:app`). C-afbb36e4, built from that commit with `build.sh` (with M3's stand-in grep), passed
+verification and runs `21cmfast --help`.
+
+**Numbers, rerun on the final code** (batch `20261108_195616`, `--no-resume`, park19 and latest,
+coeval and lightcone, tiny and small, U0-v4.3.1, C-b885a8e7 and G-b885a8e7; 24 of 24 legs
+succeeded; `verify/compare.sh` overall PASS):
+
+- C against U0: all 1,096 judged rows inside their limits, although the harness still labels most
+  of them `unbound_flags`. Largest rms ratios: density 3.4e-7, neutral fraction 4.9e-7, spin
+  temperature 8.6e-7, lightcone brightness temperature 1.1e-5, velocity_z 3.68e-5 (limit 5e-4).
+- G against C: every row outside its limit is labelled L_FACTOR or 2LPT_zero (754 rows); no
+  unlabelled difference.
+- `verify/compare.sh --cross` against the GPU step's batch `20261108_175335`: every C and G leg of
+  the eight scripts is bitwise identical, dataset by dataset, so those results are reproducible.
+
+The CPU unit suite on C-afbb36e4 (`work/tests/20261108T201434-gru-C-afbb36e4-cpu-unit`) gives
+1464 passed, 6 failed, 83 skipped, 65 xfailed, the same as on C-0e2a63ed: five `test_MS_filter`
+cases (upstream's test defect) and `test_cli` (powerbox 0.8.2 in the harness venv).
+`test/check-venv.sh --venv C-afbb36e4`: bindings PASS (0 known gaps), first-ts PASS.
