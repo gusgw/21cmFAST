@@ -100,7 +100,7 @@ Issues="https://github.com/21cmFAST/21cmFAST/issues"
 Changelog="https://github.com/21cmFAST/21cmFAST/releases"
 
 [project.scripts]
-21cmfast = "py21cmfast.cli:main"
+21cmfast = "py21cmfast.cli:app"
 
 [build-system]
 build-backend = 'mesonpy'
