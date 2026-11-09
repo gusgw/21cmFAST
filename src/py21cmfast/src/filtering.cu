@@ -74,9 +74,10 @@ __device__ inline double spherical_shell_filter(double k, double R_outer, double
         -  sin(kR_inner) + cos(kR_inner) * kR_inner);
 }
 
-__global__ void filter_box_kernel(cuFloatComplex *box, int num_pixels, int dimension, int midpoint, int midpoint_para, double delta_k, float R, float R_param, double R_const, int filter_type) {
-    // Get index of box (flattened k-box)
-    unsigned long long idx = blockIdx.x * blockDim.x + threadIdx.x;
+__global__ void filter_box_kernel(cuFloatComplex *box, unsigned long long num_pixels, int dimension, int midpoint, int midpoint_para, double delta_k, float R, float R_param, double R_const, int filter_type) {
+    // Get index of box (flattened k-box); widen before multiplying so that
+    // boxes of more than 2^32 k-space cells index correctly
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
 
     // Bound check (in case number of threads != multiple of block size)
     if (idx >= num_pixels) {
@@ -127,6 +128,17 @@ __global__ void filter_box_kernel(cuFloatComplex *box, int num_pixels, int dimen
     }
 }
 
+// The constant exp(-R/R_param) of the exponential mean-free-path filter (type 3),
+// computed exactly as filter_box_cpu computes it: the quotient in float (R and
+// R_param are float), the exponential in double. In C++, exp() of a float
+// argument resolves to the float overload, which would lose about 1e-4 of the
+// filter's k -> 0 weight after the cancellation in exp_mfp_filter.
+static double exp_mfp_constant(int filter_type, float R, float R_param) {
+    if (filter_type != 3) return 0.0;
+    float ratio = -R / R_param;
+    return exp((double)ratio);
+}
+
 void filter_box_gpu(fftwf_complex *box, int box_dim[3], int filter_type, float R, float R_param,
                     float R_star) {
 
@@ -159,12 +171,9 @@ void filter_box_gpu(fftwf_complex *box, int box_dim[3], int filter_type, float R
     int dimension = box_dim[0];  // Assumes cubic in x,y
     int midpoint = dimension / 2;
     int midpoint_para = box_dim[2] / 2;
-    int num_pixels = (unsigned long long)box_dim[0] * box_dim[1] * (box_dim[2] / 2 + 1);
+    unsigned long long num_pixels = (unsigned long long)box_dim[0] * box_dim[1] * (box_dim[2] / 2 + 1);
     double delta_k = 2.0 * M_PI / simulation_options_global->BOX_LEN;
-    double R_const;
-    if (filter_type == 3) {
-        R_const = exp(-R / R_param);
-    }
+    double R_const = exp_mfp_constant(filter_type, R, R_param);
 
     // Get size of flattened array
     size_t size = num_pixels * sizeof(fftwf_complex);
