@@ -193,23 +193,26 @@ if env_cuda_flag and cuda_dep.found()
     add_project_arguments('-lineinfo', language: 'cuda')
   endif
 
-  # CUDA compiler arguments
-  # Try to detect GPU architecture, fall back to a reasonable default
-  detect_arch_cmd = run_command('nvidia-smi', '--query-gpu=compute_cap', '--format=csv,noheader,nounits', check: false)
-
-  if detect_arch_cmd.returncode() == 0 and detect_arch_cmd.stdout().strip() != ''
-    # Parse the compute capability (e.g., "7.5" -> "sm_75")
-    compute_cap = detect_arch_cmd.stdout().strip().split('\n')[0]
-    arch_major = compute_cap.split('.')[0]
-    arch_minor = compute_cap.split('.')[1]
-    detected_arch = 'sm_' + arch_major + arch_minor
-    message('Detected GPU architecture: ' + detected_arch)
-    cuda_arch = detected_arch
-  else
-    # Fall back to a widely compatible architecture
-    cuda_arch = 'sm_60'  # Pascal - widely compatible
-    message('Could not detect GPU architecture, using default: ' + cuda_arch)
+  # CUDA architecture: the gpu_arch option if given, else the GPU of the build
+  # machine. One architecture is used for every compile and for the device
+  # link: without -arch on the link, nvcc links for its own default
+  # architecture and leaves an empty image, and the runtime must then find
+  # matching per-object code or compile PTX at load time.
+  cuda_arch = get_option('gpu_arch')
+  if cuda_arch == ''
+    detect_arch_cmd = run_command('nvidia-smi', '--query-gpu=compute_cap', '--format=csv,noheader,nounits', check: false)
+    if detect_arch_cmd.returncode() == 0 and detect_arch_cmd.stdout().strip() != ''
+      # Parse the compute capability (e.g., "7.5" -> "sm_75")
+      compute_cap = detect_arch_cmd.stdout().strip().split('\n')[0]
+      cuda_arch = 'sm_' + compute_cap.split('.')[0] + compute_cap.split('.')[1]
+      message('Detected GPU architecture: ' + cuda_arch)
+    else
+      error('Cannot detect the GPU architecture (nvidia-smi failed); set it with -Dgpu_arch=sm_NN')
+    endif
+  elif not cuda_arch.startswith('sm_')
+    cuda_arch = 'sm_' + cuda_arch
   endif
+  message('CUDA architecture for compiles and the device link: ' + cuda_arch)
 
   cuda_args = [
     '-arch=' + cuda_arch,
@@ -218,6 +221,7 @@ if env_cuda_flag and cuda_dep.found()
     '-rdc=true',  # Enable relocatable device code for cross-file __device__ globals
   ]
   add_project_arguments(cuda_args, language: 'cuda')
+  add_project_link_arguments('-arch=' + cuda_arch, language: 'cuda')
 
   # Add CUDA runtime library and cuFFT
   cuda_rt = cuda_compiler.find_library('cudart', required: true)
