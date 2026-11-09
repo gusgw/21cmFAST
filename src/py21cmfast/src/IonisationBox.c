@@ -566,6 +566,78 @@ double set_fully_neutral_box(IonizedBox *box, TsBox *spin_temp, PerturbedField *
     return global_xH;
 }
 
+#if USE_CUDA
+// GPU build: the unfiltered k-space grids of one ComputeIonizedBox call are copied to the device
+// once, before the radius loop; at each radius each grid is filtered and transformed back to real
+// space on the device (filter_and_transform_device), and only the real-space result comes back.
+// The grids and filters are those of the CPU code in copy_filter_transform below.
+static struct DeviceFilterBuffers ionbox_device_grids;
+
+static void upload_unfiltered_grids(struct FilteredGrids *fg_struct,
+                                    struct IonBoxConstants *consts) {
+    int box_dim[3] = {simulation_options_global->HII_DIM, simulation_options_global->HII_DIM,
+                      HII_D_PARA};
+    fftwf_complex *grids[MAX_DEVICE_FILTER_FIELDS];
+    int n = 0;
+    grids[n++] = fg_struct->deltax_unfiltered;
+    if (astro_options_global->USE_TS_FLUCT) grids[n++] = fg_struct->xe_unfiltered;
+    if (consts->filter_recombinations) grids[n++] = fg_struct->N_rec_unfiltered;
+    if (consts->lagrangian_source_grids) {
+        grids[n++] = fg_struct->stars_unfiltered;
+        if (uses_recombination(astro_options_global->RECOMB_MODEL))
+            grids[n++] = fg_struct->sfr_unfiltered;
+    } else {
+        if (astro_options_global->USE_REIONIZATION_PHOTOHEATING_FEEDBACK)
+            grids[n++] = fg_struct->log10_mturn_acg_grid_unfiltered;
+        if (astro_options_global->USE_MCGS) {
+            grids[n++] = fg_struct->prev_deltax_unfiltered;
+            grids[n++] = fg_struct->log10_mturn_mcg_grid_unfiltered;
+        }
+    }
+    init_device_filter_buffers(&ionbox_device_grids, box_dim, grids, n);
+}
+
+static void copy_filter_transform_gpu(struct FilteredGrids *fg_struct,
+                                      struct IonBoxConstants *consts, struct RadiusSpec rspec) {
+    struct DeviceFilterBuffers *d = &ionbox_device_grids;
+    bool filter = rspec.R_index > 0;
+    float R = rspec.R;
+    filter_and_transform_device(d, fg_struct->deltax_unfiltered, fg_struct->deltax_filtered,
+                                filter, consts->hii_filter, R, 0.);
+    if (astro_options_global->USE_TS_FLUCT) {
+        filter_and_transform_device(d, fg_struct->xe_unfiltered, fg_struct->xe_filtered, filter,
+                                    consts->hii_filter, R, 0.);
+    }
+    if (consts->filter_recombinations) {
+        filter_and_transform_device(d, fg_struct->N_rec_unfiltered, fg_struct->N_rec_filtered,
+                                    filter, consts->hii_filter, R, 0.);
+    }
+    if (consts->lagrangian_source_grids) {
+        int filter_hf = astro_options_global->USE_EXP_FILTER ? FILTER_EXP_MFP : consts->hii_filter;
+        filter_and_transform_device(d, fg_struct->stars_unfiltered, fg_struct->stars_filtered,
+                                    filter, filter_hf, R, consts->mfp_meandens);
+        if (uses_recombination(astro_options_global->RECOMB_MODEL)) {
+            filter_and_transform_device(d, fg_struct->sfr_unfiltered, fg_struct->sfr_filtered,
+                                        filter, filter_hf, R, consts->mfp_meandens);
+        }
+    } else {
+        if (astro_options_global->USE_REIONIZATION_PHOTOHEATING_FEEDBACK) {
+            filter_and_transform_device(d, fg_struct->log10_mturn_acg_grid_unfiltered,
+                                        fg_struct->log10_mturn_acg_grid_filtered, filter,
+                                        consts->hii_filter, R, 0.);
+        }
+        if (astro_options_global->USE_MCGS) {
+            filter_and_transform_device(d, fg_struct->prev_deltax_unfiltered,
+                                        fg_struct->prev_deltax_filtered, filter,
+                                        consts->hii_filter, R, 0.);
+            filter_and_transform_device(d, fg_struct->log10_mturn_mcg_grid_unfiltered,
+                                        fg_struct->log10_mturn_mcg_grid_filtered, filter,
+                                        consts->hii_filter, R, 0.);
+        }
+    }
+}
+#endif
+
 // TODO: SPEED TEST THE FOLLOWING ORDERS:
 //  (copy,copy,copy....) (filter,filter,filter,...) (transform,transform,...)
 //  (copy,filter,transform), (copy,filter,transform), (copy,filter,transform)...
@@ -573,6 +645,10 @@ double set_fully_neutral_box(IonizedBox *box, TsBox *spin_temp, PerturbedField *
 //   if the second is faster, make a function to do this for one grid
 void copy_filter_transform(struct FilteredGrids *fg_struct, struct IonBoxConstants *consts,
                            struct RadiusSpec rspec) {
+#if USE_CUDA
+    copy_filter_transform_gpu(fg_struct, consts, rspec);
+    return;
+#endif
     int box_dim[3] = {simulation_options_global->HII_DIM, simulation_options_global->HII_DIM,
                       HII_D_PARA};
 
@@ -1544,6 +1620,9 @@ int ComputeIonizedBox(float redshift, float prev_redshift, PerturbedField *pertu
 
             int R_ct;
             struct RadiusSpec curr_radius;
+#if USE_CUDA
+            upload_unfiltered_grids(grid_struct, &ionbox_constants);
+#endif
             for (R_ct = n_radii; R_ct--;) {
                 curr_radius = radii_spec[R_ct];
 
@@ -1600,6 +1679,9 @@ int ComputeIonizedBox(float redshift, float prev_redshift, PerturbedField *pertu
                                   "  ");
 #endif
             }
+#if USE_CUDA
+            free_device_filter_buffers(&ionbox_device_grids);
+#endif
             if (!matter_options_global->MINIMIZE_MEMORY) {
                 set_ionized_temperatures(box, perturbed_field, spin_temp, &ionbox_constants);
             }
