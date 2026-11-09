@@ -51,10 +51,6 @@
 #define MID_PARA ((long long)MIDDLE_PARA)
 #endif
 
-#ifndef L_FACTOR
-#define L_FACTOR (simulation_options_global->BOX_LEN / (double)simulation_options_global->DIM)
-#endif
-
 // INDEXING MACROS for hi-res boxes
 #ifndef C_INDEX
 // for 3D complex array
