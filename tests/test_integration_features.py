@@ -99,7 +99,7 @@ def test_power_spectra_coeval(request, name, module_direc, plt):
             [test_k],
             abs_tol=0,
             rel_tol=1e-4,
-            name=f"{name} - {key}",
+            name=key,
         )
 
     if plt == mpl.pyplot and any_failed:
@@ -187,11 +187,8 @@ def test_power_spectra_lightcone(request, name, module_direc, plt, benchmark):
         )
 
     # For globals, we should assert that they are close
-    # Note: rtol increased from 1e-3 to 5e-2 for stochastic tests (sampler_*)
-    # which show ~4% platform-dependent variance. Can be tightened later.
     for key, value in true_global.items():
-        print(f"Testing Global {key}")
-        np.testing.assert_allclose(value, lc.global_quantities[key], atol=0, rtol=5e-2)
+        np.testing.assert_allclose(value, lc.global_quantities[key], atol=0, rtol=1e-3)
 
 
 plot_ylab = {
