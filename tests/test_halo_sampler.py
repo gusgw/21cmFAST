@@ -454,11 +454,10 @@ def test_perturb_halos(default_input_struct_ts, use_mcgs, use_reionization_feedb
     )
 
     assert halofield.n_halos == pt_halos.n_halos
-    _kw = {"rtol": 5e-5, "atol": 1e-40}
     np.testing.assert_allclose(
         pt_halos.get("halo_masses"),
         prop_dict["halo_mass"][: pt_halos.n_halos],
-        **_kw,
+        rtol=5e-5,
     )
     np.testing.assert_allclose(
         pt_halos.get("stellar_masses_acg"),
@@ -471,7 +470,7 @@ def test_perturb_halos(default_input_struct_ts, use_mcgs, use_reionization_feedb
     np.testing.assert_allclose(
         pt_halos.get("n_ion"),
         prop_dict["n_ion"][: pt_halos.n_halos],
-        **_kw,
+        rtol=5e-5,
     )
     np.testing.assert_allclose(
         pt_halos.get("xray_luminosity"),
