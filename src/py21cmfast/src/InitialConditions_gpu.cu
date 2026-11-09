@@ -810,7 +810,7 @@ extern "C" int ComputeInitialConditions_gpu(unsigned long long random_seed, Init
 
         if (simulation_options_global->DIM != simulation_options_global->HII_DIM) {
             filter_box(HIRES_box, hi_dim, 0,
-                       L_FACTOR * simulation_options_global->BOX_LEN /
+                       physconst.l_factor * simulation_options_global->BOX_LEN /
                            (simulation_options_global->HII_DIM + 0.0),
                        0., 0.);
         }
@@ -955,7 +955,7 @@ extern "C" int ComputeInitialConditions_gpu(unsigned long long random_seed, Init
             if (!matter_options_global->PERTURB_ON_HIGH_RES) {
                 if (simulation_options_global->DIM != simulation_options_global->HII_DIM) {
                     filter_box(HIRES_box, hi_dim, 0,
-                               L_FACTOR * simulation_options_global->BOX_LEN /
+                               physconst.l_factor * simulation_options_global->BOX_LEN /
                                    (simulation_options_global->HII_DIM + 0.0),
                                0., 0.);
                 }
@@ -1324,7 +1324,7 @@ extern "C" int ComputeInitialConditions_gpu(unsigned long long random_seed, Init
                     err = cudaMemcpy(HIRES_box, d_kspace, kspace_bytes, cudaMemcpyDeviceToHost);
                     CATCH_CUDA_ERROR(err);
                     filter_box(HIRES_box, hi_dim, 0,
-                               L_FACTOR * simulation_options_global->BOX_LEN /
+                               physconst.l_factor * simulation_options_global->BOX_LEN /
                                    (simulation_options_global->HII_DIM + 0.0),
                                0., 0.);
                     err = cudaMemcpy(d_kspace, HIRES_box, kspace_bytes, cudaMemcpyHostToDevice);
