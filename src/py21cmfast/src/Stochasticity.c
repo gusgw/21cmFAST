@@ -994,7 +994,10 @@ int sample_halo_progenitors(gsl_rng **rng_arr, double z_in, double z_out, HaloCa
     // ADACS GPU dispatch: sample progenitors on the GPU when compiled with CUDA.
     // The GPU path fills halofield_out contiguously, so the CPU-side
     // per-thread bookkeeping and condense_sparse_halolist are not needed.
-    bool use_cuda = USE_CUDA;  // GPU enabled based on compile-time flag
+    // GPU progenitor sampling is switched off: its curand streams differ from the
+    // CPU's GSL streams, so a seed would not give the same halos on CPU and GPU
+    // (PR #622 review, 2026-04-27). The kernels in Stochasticity.cu are kept.
+    bool use_cuda = false;
     if (use_cuda) {
 #if USE_CUDA
         // get parameters needed for sigma calculation
@@ -1184,7 +1187,9 @@ int stochastic_halofield(random_huge seed, float redshift_desc, float redshift, 
     struct HaloSamplingConstants hs_constants;
     stoc_set_consts_z(&hs_constants, redshift, redshift_desc);
 
-    bool use_cuda = USE_CUDA;  // GPU enabled based on compile-time flag
+    // GPU halo sampling is switched off, as in sample_halo_progenitors: the same
+    // seed must give the same halos on CPU and GPU.
+    bool use_cuda = false;
     if (use_cuda) {
 #if USE_CUDA
         // get interp tables needed for sampling progenitors
