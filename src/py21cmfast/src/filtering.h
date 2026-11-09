@@ -3,6 +3,7 @@
 
 #include <complex.h>
 #include <fftw3.h>
+#include <stdbool.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -14,6 +15,28 @@ void filter_box_cpu(fftwf_complex *box, int box_dim[3], int filter_type, float R
                     float R_star);
 void filter_box_gpu(fftwf_complex *box, int box_dim[3], int filter_type, float R, float R_param,
                     float R_star);
+#if USE_CUDA
+// Filtering followed by the inverse FFT on the device (filtering.cu)
+void filter_box_gpu_inplace(void *d_box, int box_dim[3], int filter_type, float R, float R_param);
+void filter_and_transform_gpu(fftwf_complex *box, int box_dim[3], int filter_type, float R,
+                              float R_param, float R_star);
+
+#define MAX_DEVICE_FILTER_FIELDS 8
+struct DeviceFilterBuffers {
+    int n_fields;
+    const fftwf_complex *h_fields[MAX_DEVICE_FILTER_FIELDS];  // the host boxes uploaded
+    void *d_fields[MAX_DEVICE_FILTER_FIELDS];                 // their device copies
+    void *d_working;
+    unsigned long long bytes;  // size of one k-space box
+    int box_dim[3];
+};
+void init_device_filter_buffers(struct DeviceFilterBuffers *bufs, int box_dim[3],
+                                fftwf_complex **h_unfiltered, int n_fields);
+void free_device_filter_buffers(struct DeviceFilterBuffers *bufs);
+void filter_and_transform_device(struct DeviceFilterBuffers *bufs,
+                                 const fftwf_complex *h_unfiltered, fftwf_complex *h_output,
+                                 bool apply_filter, int filter_type, float R, float R_param);
+#endif
 int test_filter(float *input_box, double R, double R_param, double R_star, int filter_flag,
                 double *result);
 int test_filter_cpu(float *input_box, double R, double R_param, double R_star, int filter_flag,
