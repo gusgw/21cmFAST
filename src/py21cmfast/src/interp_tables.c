@@ -1359,12 +1359,6 @@ double evaluate_dsigma_square_dm(double lnM) {
     return dsigmasqdm_z0(exp(lnM));
 }
 
-// Accessor function for the GPU SpinTemp kernel to access table.
-// Since the merge of upstream v4.3.1 nothing calls the GPU SFRD kernel (upstream evaluates the
-// conditional SFRD per cell in EmissivityFields.c and filters the result afterwards), so this
-// accessor only keeps SpinTemperatureBox.cu linking until that stage is re-ported.
-RGTable1D_f *get_SFRD_conditional_table(void) { return &SFRD_conditional_table1D_acg; }
-
 // Accessor for the GPU conditional N_ion kernel (IonisationBox.cu): the tables that
 // evaluate_nion_conditional_acg and evaluate_nion_conditional_mcg interpolate.
 void get_nion_conditional_tables(RGTable1D_f **acg_1d, RGTable2D_f **acg_2d, RGTable2D_f **mcg_2d,

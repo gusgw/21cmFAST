@@ -333,24 +333,6 @@ int ComputeTsBox(float redshift, float prev_redshift, PerturbedField *perturbed_
 #endif
         omp_set_num_threads(simulation_options_global->N_THREADS);
 
-#if USE_CUDA
-        // Before the merge of upstream v4.3.1 this configuration evaluated the conditional SFRD
-        // on the filtered density grids on the GPU (calculate_sfrd_from_grid_gpu in
-        // SpinTemperatureBox.cu). Upstream now evaluates the SFRD per cell in EmissivityFields.c
-        // and filters the result in RadiationFields.c, so that kernel has no caller and the CPU
-        // code is used until the stage is re-ported. (The filtering itself still goes through
-        // filter_box and so runs on the GPU.)
-        static bool gpu_fallback_logged = false;
-        if (!gpu_fallback_logged &&
-            matter_options_global->SOURCE_MODEL == SOURCE_MODEL_E_INTEGRAL &&
-            uses_hmf_interpolation(matter_options_global->USE_INTERPOLATION_TABLES) &&
-            !astro_options_global->USE_MCGS) {
-            LOG_WARNING(
-                "GPU build: the spin-temperature SFRD stage runs on the CPU; its GPU kernel has "
-                "not been ported to upstream v4.3.1 yet.");
-            gpu_fallback_logged = true;
-        }
-#endif
 
         if (redshift >= simulation_options_global->Z_HEAT_MAX) {
             LOG_DEBUG("redshift greater than Z_HEAT_MAX");

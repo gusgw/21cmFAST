@@ -89,7 +89,6 @@ void free_conditional_tables();
 void free_unconditional_tables();
 void free_dndm_tables();
 
-RGTable1D_f *get_SFRD_conditional_table(void);
 void get_nion_conditional_tables(RGTable1D_f **acg_1d, RGTable2D_f **acg_2d, RGTable2D_f **mcg_2d,
                                  RGTable2D_f **acg_2d_prev, RGTable2D_f **mcg_2d_prev);
 int get_nbins(void);

@@ -38,7 +38,6 @@ c_source_files = files([
 cuda_source_files = files([
   'HaloField.cu',
   'IonisationBox.cu',
-  'SpinTemperatureBox.cu',
   'Stochasticity.cu',
   'filtering.cu',
   # 'hmf.cu',  # Included by Stochasticity.cu, don't compile separately
