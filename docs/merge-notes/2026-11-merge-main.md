@@ -164,6 +164,15 @@ kernel has not been ported to upstream v4.3.1 yet." Both stages are for forge is
 filtering in `RadiationFields.c` and `IonisationBox.c` still goes through `filter_box`, so filter
 types 0 to 4 still run on the GPU and type 5 (multiple scattering) on the CPU, as before.
 
+Later on branch `9-gpu-stages` (forge issue #9), the ionisation stage went back onto the GPU in
+upstream's form: `calculate_conditional_nion_gpu` (`IonisationBox.cu`) evaluates the conditional
+N_ion of both populations, with the previous-redshift term, for Eulerian source grids with HMF
+interpolation tables, and reads the filtered grids the device has just made. The ionisation's
+warning above is replaced by one that names the cases still on the CPU: Lagrangian (halo) source
+grids, and runs without interpolation tables. The coeval outputs of the GPU build are bitwise
+identical before and after this change (park19, latest, simple, Munoz21 and Qin20 at tiny; Qin20
+and minihalos at small), so the device reproduces the CPU evaluation exactly on the same inputs.
+
 The Ts "small-τ guard" named in PLAN.md (Phase 1) belongs to the GPU spin-temperature kernel of
 `f303ad38` (stage S8), which is not on this line; it is part of #9 and #10.
 
