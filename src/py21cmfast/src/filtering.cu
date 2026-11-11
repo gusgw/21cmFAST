@@ -58,7 +58,10 @@ __device__ inline double exp_mfp_filter(double k, double R, double mfp, double e
     return f;
 }
 
-__device__ inline double spherical_shell_filter(double k, double R_outer, double R_inner) {
+// The arguments are in the order of the CPU function (filtering.c) and of every caller, which
+// pass (k, R, R_param) = (k, R_inner, R_outer). The window itself is symmetric in the two radii,
+// but the choice of the Taylor branch is not: it must test k * R_outer, as the CPU code does.
+__device__ inline double spherical_shell_filter(double k, double R_inner, double R_outer) {
     double kR_inner = k * R_inner;
     double kR_outer = k * R_outer;
 
