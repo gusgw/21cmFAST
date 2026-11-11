@@ -475,8 +475,9 @@ static cufftHandle r2c_plan_for(const int box_dim[3]) {
     return plan;
 }
 
-// Copy an unpadded real box into the padded FFTW layout (the padding is left as it is; the
-// forward transform does not read it)
+// Copy an unpadded real box into the padded FFTW layout. The padding at the end of each row is
+// set to zero: the result does not depend on it, but cuFFT's R2C kernel loads it, and
+// compute-sanitizer's initcheck reports the load if the scratch buffer holds nothing there yet.
 __global__ void pad_real_box_kernel(const float *in, float *padded, int d0, int d1, int d2) {
     unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
     unsigned long long n = (unsigned long long)d0 * d1 * d2;
@@ -486,7 +487,11 @@ __global__ void pad_real_box_kernel(const float *in, float *padded, int d0, int 
     unsigned long long rest = idx / d2;
     int j = rest % d1;
     int i = rest / d1;
-    padded[grid_index_fftw_r_d(i, j, k, dim)] = in[idx];
+    unsigned long long out = grid_index_fftw_r_d(i, j, k, dim);
+    padded[out] = in[idx];
+    if (k == d2 - 1) {
+        for (int p = d2; p < 2 * (d2 / 2 + 1); p++) padded[out + (p - k)] = 0.f;
+    }
 }
 
 // Divide every k-space cell by the number of real-space cells, as one_shell_filter does
