@@ -375,11 +375,11 @@ void init_device_filter_buffers(struct DeviceFilterBuffers *bufs, int box_dim[3]
     for (int i = 0; i < 3; i++) bufs->box_dim[i] = box_dim[i];
     bufs->bytes = bytes;
 
-    CATCH_CUDA_ERROR(cudaMalloc(&bufs->d_working, bytes));
     for (int i = 0; i < n_fields; i++) {
+        bufs->n_fields = i + 1;  // so that free_device_filter_buffers sees partial allocations
         CATCH_CUDA_ERROR(cudaMalloc(&bufs->d_fields[i], bytes));
+        CATCH_CUDA_ERROR(cudaMalloc(&bufs->d_outputs[i], bytes));
         bufs->h_fields[i] = h_unfiltered[i];
-        bufs->n_fields = i + 1;
         CATCH_CUDA_ERROR(
             cudaMemcpy(bufs->d_fields[i], h_unfiltered[i], bytes, cudaMemcpyHostToDevice));
     }
@@ -388,36 +388,48 @@ void init_device_filter_buffers(struct DeviceFilterBuffers *bufs, int box_dim[3]
 void free_device_filter_buffers(struct DeviceFilterBuffers *bufs) {
     for (int i = 0; i < bufs->n_fields; i++) {
         if (bufs->d_fields[i]) cudaFree(bufs->d_fields[i]);
+        if (bufs->d_outputs[i]) cudaFree(bufs->d_outputs[i]);
         bufs->d_fields[i] = NULL;
+        bufs->d_outputs[i] = NULL;
         bufs->h_fields[i] = NULL;
     }
     bufs->n_fields = 0;
-    if (bufs->d_working) cudaFree(bufs->d_working);
-    bufs->d_working = NULL;
+}
+
+static int device_field_index(const struct DeviceFilterBuffers *bufs,
+                              const fftwf_complex *h_unfiltered) {
+    for (int i = 0; i < bufs->n_fields; i++) {
+        if (bufs->h_fields[i] == h_unfiltered) return i;
+    }
+    LOG_ERROR("Device filter buffers: box %p was not uploaded.", (const void *)h_unfiltered);
+    Throw(ValueError);
+    return -1;
 }
 
 // Filter the device copy of h_unfiltered (one of the boxes given to
 // init_device_filter_buffers) and transform it back to real space into the host
-// box h_output: memcpy, filter_box and dft_c2r_cube of the CPU code in one.
+// box h_output: memcpy, filter_box and dft_c2r_cube of the CPU code in one. The
+// real-space result also stays on the device (device_filtered_output) until the
+// next call for the same field.
 void filter_and_transform_device(struct DeviceFilterBuffers *bufs,
                                  const fftwf_complex *h_unfiltered, fftwf_complex *h_output,
                                  bool apply_filter, int filter_type, float R, float R_param) {
-    int i;
-    for (i = 0; i < bufs->n_fields; i++) {
-        if (bufs->h_fields[i] == h_unfiltered) break;
-    }
-    if (i == bufs->n_fields) {
-        LOG_ERROR("filter_and_transform_device: box %p was not uploaded.",
-                  (const void *)h_unfiltered);
-        Throw(ValueError);
-    }
+    int i = device_field_index(bufs, h_unfiltered);
+    void *d_out = bufs->d_outputs[i];
     CATCH_CUDA_ERROR(
-        cudaMemcpy(bufs->d_working, bufs->d_fields[i], bufs->bytes, cudaMemcpyDeviceToDevice));
+        cudaMemcpy(d_out, bufs->d_fields[i], bufs->bytes, cudaMemcpyDeviceToDevice));
     if (apply_filter) {
-        filter_box_gpu_inplace(bufs->d_working, bufs->box_dim, filter_type, R, R_param);
+        filter_box_gpu_inplace(d_out, bufs->box_dim, filter_type, R, R_param);
     }
-    c2r_on_device(bufs->d_working, bufs->box_dim);
-    CATCH_CUDA_ERROR(cudaMemcpy(h_output, bufs->d_working, bufs->bytes, cudaMemcpyDeviceToHost));
+    c2r_on_device(d_out, bufs->box_dim);
+    CATCH_CUDA_ERROR(cudaMemcpy(h_output, d_out, bufs->bytes, cudaMemcpyDeviceToHost));
+}
+
+// The device copy of the last real-space result filter_and_transform_device
+// gave for h_unfiltered, in the padded FFTW real layout.
+const float *device_filtered_output(const struct DeviceFilterBuffers *bufs,
+                                    const fftwf_complex *h_unfiltered) {
+    return (const float *)bufs->d_outputs[device_field_index(bufs, h_unfiltered)];
 }
 
 // Test function to filter a box without computing a whole output box

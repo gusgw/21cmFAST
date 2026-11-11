@@ -26,7 +26,9 @@ struct DeviceFilterBuffers {
     int n_fields;
     const fftwf_complex *h_fields[MAX_DEVICE_FILTER_FIELDS];  // the host boxes uploaded
     void *d_fields[MAX_DEVICE_FILTER_FIELDS];                 // their device copies
-    void *d_working;
+    // the last real-space result of filter_and_transform_device for each field (padded FFTW
+    // layout), kept on the device for kernels that read the filtered grids
+    void *d_outputs[MAX_DEVICE_FILTER_FIELDS];
     unsigned long long bytes;  // size of one k-space box
     int box_dim[3];
 };
@@ -36,6 +38,8 @@ void free_device_filter_buffers(struct DeviceFilterBuffers *bufs);
 void filter_and_transform_device(struct DeviceFilterBuffers *bufs,
                                  const fftwf_complex *h_unfiltered, fftwf_complex *h_output,
                                  bool apply_filter, int filter_type, float R, float R_param);
+const float *device_filtered_output(const struct DeviceFilterBuffers *bufs,
+                                    const fftwf_complex *h_unfiltered);
 #endif
 int test_filter(float *input_box, double R, double R_param, double R_star, int filter_flag,
                 double *result);
