@@ -221,6 +221,24 @@ void one_shell_filter(float *input_box, float *output_box, double R_inner, doubl
     int box_dim[3] = {simulation_options_global->HII_DIM, simulation_options_global->HII_DIM,
                       HII_D_PARA};
 
+#if USE_CUDA
+    // On the GPU the forward FFT, normalisation, filter, inverse FFT and clipping all run on the
+    // device (shell_filter_gpu); the multiple-scattering filter, which has no GPU kernel, and the
+    // unfiltered cases keep the code below. The averages, which are only logged, are summed on
+    // the host in the same order as below.
+    if (simulation_options_global->HII_DIM > 1 && R_inner > 0 &&
+        filter_type != FILTER_SPHERICAL_SHELL_MULTIPLE_SCATTERING) {
+        shell_filter_gpu(input_box, output_box, box_dim, filter_type, R_inner, R_outer);
+        for (ct = 0; ct < HII_TOT_NUM_PIXELS; ct++) {
+            unfiltered_avg += input_box[ct];
+            filtered_avg += output_box[ct];
+        }
+        *u_avg = unfiltered_avg / HII_TOT_NUM_PIXELS;
+        *f_avg = filtered_avg / HII_TOT_NUM_PIXELS;
+        return;
+    }
+#endif
+
     // This dummy box is used to store both filtered and unfiltered boxes, since we don't need to
     // keep both at the same time
     fftwf_complex *dummy_box =

@@ -20,6 +20,9 @@ void filter_box_gpu(fftwf_complex *box, int box_dim[3], int filter_type, float R
 void filter_box_gpu_inplace(void *d_box, int box_dim[3], int filter_type, float R, float R_param);
 void filter_and_transform_gpu(fftwf_complex *box, int box_dim[3], int filter_type, float R,
                               float R_param, float R_star);
+// one_shell_filter's forward FFT, filter, inverse FFT and clipping on the device (types 0-4)
+void shell_filter_gpu(const float *input_box, float *output_box, int box_dim[3], int filter_type,
+                      float R, float R_param);
 
 #define MAX_DEVICE_FILTER_FIELDS 8
 struct DeviceFilterBuffers {

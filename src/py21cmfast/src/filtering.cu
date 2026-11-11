@@ -432,6 +432,146 @@ const float *device_filtered_output(const struct DeviceFilterBuffers *bufs,
     return (const float *)bufs->d_outputs[device_field_index(bufs, h_unfiltered)];
 }
 
+// ---------------------------------------------------------------------------
+// A whole shell filter on the device: one_shell_filter's (RadiationFields.c)
+// copy into the padded layout, forward FFT, normalisation, filter, inverse FFT
+// and clipping, with the box crossing the bus once each way.
+// ---------------------------------------------------------------------------
+
+// cuFFT real-to-complex plans, kept per box shape as the c2r plans are
+static struct {
+    int dim[3];
+    cufftHandle plan;
+    bool used;
+} r2c_plans[N_CACHED_C2R_PLANS];
+
+static cufftHandle r2c_plan_for(const int box_dim[3]) {
+    int i;
+    for (i = 0; i < N_CACHED_C2R_PLANS; i++) {
+        if (r2c_plans[i].used && r2c_plans[i].dim[0] == box_dim[0] &&
+            r2c_plans[i].dim[1] == box_dim[1] && r2c_plans[i].dim[2] == box_dim[2])
+            return r2c_plans[i].plan;
+    }
+    for (i = 0; i < N_CACHED_C2R_PLANS; i++) {
+        if (!r2c_plans[i].used) break;
+    }
+    if (i == N_CACHED_C2R_PLANS) {
+        i = 0;
+        cufftDestroy(r2c_plans[0].plan);
+        r2c_plans[0].used = false;
+    }
+    cufftHandle plan;
+    cufftResult cr = cufftPlan3d(&plan, box_dim[0], box_dim[1], box_dim[2], CUFFT_R2C);
+    if (cr != CUFFT_SUCCESS) {
+        LOG_ERROR("cufftPlan3d (R2C, %d x %d x %d) failed: %d", box_dim[0], box_dim[1],
+                  box_dim[2], cr);
+        Throw(CUDAError);
+    }
+    r2c_plans[i].dim[0] = box_dim[0];
+    r2c_plans[i].dim[1] = box_dim[1];
+    r2c_plans[i].dim[2] = box_dim[2];
+    r2c_plans[i].plan = plan;
+    r2c_plans[i].used = true;
+    return plan;
+}
+
+// Copy an unpadded real box into the padded FFTW layout (the padding is left as it is; the
+// forward transform does not read it)
+__global__ void pad_real_box_kernel(const float *in, float *padded, int d0, int d1, int d2) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    unsigned long long n = (unsigned long long)d0 * d1 * d2;
+    if (idx >= n) return;
+    int dim[3] = {d0, d1, d2};
+    int k = idx % d2;
+    unsigned long long rest = idx / d2;
+    int j = rest % d1;
+    int i = rest / d1;
+    padded[grid_index_fftw_r_d(i, j, k, dim)] = in[idx];
+}
+
+// Divide every k-space cell by the number of real-space cells, as one_shell_filter does
+// (a complex float divided by a float)
+__global__ void normalise_kspace_kernel(cuFloatComplex *box, unsigned long long n_k, float n_real) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= n_k) return;
+    box[idx].x /= n_real;
+    box[idx].y /= n_real;
+}
+
+// Copy the padded real box back to the unpadded layout, setting negative values (aliasing) to
+// zero as one_shell_filter does
+__global__ void unpad_clip_kernel(const float *padded, float *out, int d0, int d1, int d2) {
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    unsigned long long n = (unsigned long long)d0 * d1 * d2;
+    if (idx >= n) return;
+    int dim[3] = {d0, d1, d2};
+    int k = idx % d2;
+    unsigned long long rest = idx / d2;
+    int j = rest % d1;
+    int i = rest / d1;
+    float curr_val = padded[grid_index_fftw_r_d(i, j, k, dim)];
+    if (curr_val < 0.) curr_val = 0.;
+    out[idx] = curr_val;
+}
+
+// Device buffer for the unpadded real box of shell_filter_gpu, kept and grown as needed
+static float *shell_real = NULL;
+static size_t shell_real_size = 0;
+
+// Filter the real-space box input_box (unpadded, box_dim) with filter_type between R and
+// R_param and write the clipped real-space result to output_box: the part of
+// one_shell_filter between its two copy loops, on the device. Filter types 0 to 4 only; the
+// caller keeps the multiple-scattering filter (type 5) on its CPU path.
+void shell_filter_gpu(const float *input_box, float *output_box, int box_dim[3], int filter_type,
+                      float R, float R_param) {
+    unsigned long long n_real = (unsigned long long)box_dim[0] * box_dim[1] * box_dim[2];
+    unsigned long long n_k = kspace_cells(box_dim);
+    size_t real_bytes = n_real * sizeof(float);
+    size_t k_bytes = n_k * sizeof(cuFloatComplex);
+
+    if (fat_scratch_size < k_bytes) {
+        if (fat_scratch) cudaFree(fat_scratch);
+        fat_scratch = NULL;
+        fat_scratch_size = 0;
+        CATCH_CUDA_ERROR(cudaMalloc(&fat_scratch, k_bytes));
+        fat_scratch_size = k_bytes;
+    }
+    if (shell_real_size < real_bytes) {
+        if (shell_real) cudaFree(shell_real);
+        shell_real = NULL;
+        shell_real_size = 0;
+        CATCH_CUDA_ERROR(cudaMalloc((void **)&shell_real, real_bytes));
+        shell_real_size = real_bytes;
+    }
+
+    const int threads = 256;
+    unsigned long long blocks_real = (n_real + threads - 1) / threads;
+    unsigned long long blocks_k = (n_k + threads - 1) / threads;
+
+    CATCH_CUDA_ERROR(cudaMemcpy(shell_real, input_box, real_bytes, cudaMemcpyHostToDevice));
+    pad_real_box_kernel<<<blocks_real, threads>>>(shell_real, (float *)fat_scratch, box_dim[0],
+                                                  box_dim[1], box_dim[2]);
+    CATCH_CUDA_ERROR(cudaGetLastError());
+
+    cufftResult cr = cufftExecR2C(r2c_plan_for(box_dim), (cufftReal *)fat_scratch,
+                                  (cufftComplex *)fat_scratch);
+    if (cr != CUFFT_SUCCESS) {
+        LOG_ERROR("cufftExecR2C failed: %d", cr);
+        Throw(CUDAError);
+    }
+    normalise_kspace_kernel<<<blocks_k, threads>>>((cuFloatComplex *)fat_scratch, n_k,
+                                                   (float)n_real);
+    CATCH_CUDA_ERROR(cudaGetLastError());
+
+    filter_box_gpu_inplace(fat_scratch, box_dim, filter_type, R, R_param);
+    c2r_on_device(fat_scratch, box_dim);
+
+    unpad_clip_kernel<<<blocks_real, threads>>>((const float *)fat_scratch, shell_real,
+                                                box_dim[0], box_dim[1], box_dim[2]);
+    CATCH_CUDA_ERROR(cudaGetLastError());
+    CATCH_CUDA_ERROR(cudaMemcpy(output_box, shell_real, real_bytes, cudaMemcpyDeviceToHost));
+}
+
 // Test function to filter a box without computing a whole output box
 //TODO: set device constants here
 int test_filter_gpu(float *input_box, double R, double R_param, double R_star, int filter_flag,
