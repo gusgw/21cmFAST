@@ -68,7 +68,7 @@ __global__ void perturb_density_field_kernel(
     float* lowres_vz_2LPT,
     int dimension, int DIM,
     long long d_para, long long hii_d, long long hii_d_para,
-    int non_cubic_factor,
+    int out_dim_z,            // the output grid's line-of-sight size: D_PARA or HII_D_PARA
     double f_pixel_factor, double init_growth_factor,
     double velocity_scale, double velocity_scale_z,
     bool perturb_on_high_res, bool use_2lpt,
@@ -168,7 +168,6 @@ __global__ void perturb_density_field_kernel(
 
         // Output dimensions for wrapping
         int out_dim_xy = dimension;
-        int out_dim_z = dimension * non_cubic_factor;
 
         // ============================================================
         // CPU-MATCHING CIC: floor-based corner algorithm
@@ -394,7 +393,8 @@ extern "C" double* MapMass_gpu(
     perturb_density_field_kernel<<<numBlocks, threadsPerBlock>>>(
         d_resampled_box, hires_density, hires_vx, hires_vy, hires_vz, lowres_vx, lowres_vy, lowres_vz,
         hires_vx_2LPT, hires_vy_2LPT, hires_vz_2LPT, lowres_vx_2LPT, lowres_vy_2LPT, lowres_vz_2LPT,
-        dimension, simulation_options_global->DIM, d_para, hii_d, hii_d_para, simulation_options_global->NON_CUBIC_FACTOR,
+        dimension, simulation_options_global->DIM, d_para, hii_d, hii_d_para,
+        (int)(simulation_options_global->NON_CUBIC_FACTOR * dimension),
         f_pixel_factor, init_growth_factor, velocity_scale, velocity_scale_z,
         matter_options_global->PERTURB_ON_HIGH_RES, use_2lpt, vdf_2LPT_xy, vdf_2LPT_z);
 

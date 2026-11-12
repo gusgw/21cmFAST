@@ -76,7 +76,7 @@ __device__ inline double spherical_shell_filter(double k, double R_inner, double
         -  sin(kR_inner) + cos(kR_inner) * kR_inner);
 }
 
-__global__ void filter_box_kernel(cuFloatComplex *box, unsigned long long num_pixels, int dimension, int midpoint, int midpoint_para, double delta_k, float R, float R_param, double R_const, int filter_type) {
+__global__ void filter_box_kernel(cuFloatComplex *box, unsigned long long num_pixels, int dimension, int midpoint, int midpoint_para, double delta_k, double delta_k_para, float R, float R_param, double R_const, int filter_type) {
     // Get index of box (flattened k-box); widen before multiplying so that
     // boxes of more than 2^32 k-space cells index correctly
     unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
@@ -95,7 +95,7 @@ __global__ void filter_box_kernel(cuFloatComplex *box, unsigned long long num_pi
     // Compute wave vector components
     float k_x = (n_x - dimension * (n_x > midpoint)) * delta_k; // Wrap around midpoint
     float k_y = (n_y - dimension * (n_y > midpoint)) * delta_k;
-    float k_z = n_z * delta_k;
+    float k_z = n_z * delta_k_para;  // the line-of-sight spacing, 2 pi / (BOX_LEN * NON_CUBIC_FACTOR), as on the CPU
 
     // TODO: Try alternative vectorised coords & wave vector components?
     // int *cell_coords = (int[]) {idx % (midpoint_para + 1), (idx / (midpoint_para + 1)) % dimension, (idx / (midpoint_para + 1)) / dimension)};    // (as above and * delta_k to vector at end)
@@ -175,6 +175,8 @@ void filter_box_gpu(fftwf_complex *box, int box_dim[3], int filter_type, float R
     int midpoint_para = box_dim[2] / 2;
     unsigned long long num_pixels = (unsigned long long)box_dim[0] * box_dim[1] * (box_dim[2] / 2 + 1);
     double delta_k = 2.0 * M_PI / simulation_options_global->BOX_LEN;
+    double delta_k_para =
+        2.0 * M_PI / (simulation_options_global->BOX_LEN * simulation_options_global->NON_CUBIC_FACTOR);
     double R_const = exp_mfp_constant(filter_type, R, R_param);
 
     // Get size of flattened array
@@ -201,7 +203,7 @@ void filter_box_gpu(fftwf_complex *box, int box_dim[3], int filter_type, float R
     int threadsPerBlock = 256;
     int numBlocks = (num_pixels + threadsPerBlock - 1) / threadsPerBlock;
     // d_box must be cast to cuFloatComplex (from fftwf_complex) for CUDA
-    filter_box_kernel<<<numBlocks, threadsPerBlock>>>(reinterpret_cast<cuFloatComplex *>(d_box), num_pixels, dimension, midpoint, midpoint_para, delta_k, R, R_param, R_const, filter_type);
+    filter_box_kernel<<<numBlocks, threadsPerBlock>>>(reinterpret_cast<cuFloatComplex *>(d_box), num_pixels, dimension, midpoint, midpoint_para, delta_k, delta_k_para, R, R_param, R_const, filter_type);
 
     // Synchronise so any asynchronous kernel-launch failure is reported
     // here rather than at a later, unrelated CUDA call.
@@ -317,12 +319,14 @@ void filter_box_gpu_inplace(void *d_box, int box_dim[3], int filter_type, float 
     int midpoint_para = box_dim[2] / 2;
     unsigned long long num_pixels = kspace_cells(box_dim);
     double delta_k = 2.0 * M_PI / simulation_options_global->BOX_LEN;
+    double delta_k_para =
+        2.0 * M_PI / (simulation_options_global->BOX_LEN * simulation_options_global->NON_CUBIC_FACTOR);
     double R_const = exp_mfp_constant(filter_type, R, R_param);
 
     int threadsPerBlock = 256;
     unsigned long long numBlocks = (num_pixels + threadsPerBlock - 1) / threadsPerBlock;
     filter_box_kernel<<<numBlocks, threadsPerBlock>>>((cuFloatComplex *)d_box, num_pixels,
-                                                      dimension, midpoint, midpoint_para, delta_k,
+                                                      dimension, midpoint, midpoint_para, delta_k, delta_k_para,
                                                       R, R_param, R_const, filter_type);
     CATCH_CUDA_ERROR(cudaGetLastError());
     CATCH_CUDA_ERROR(cudaDeviceSynchronize());
