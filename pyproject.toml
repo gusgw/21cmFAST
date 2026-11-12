@@ -104,10 +104,12 @@ Changelog="https://github.com/21cmFAST/21cmFAST/releases"
 
 [build-system]
 build-backend = 'mesonpy'
-requires = ['meson-python', 'nanobind>=2.4.0', 'setuptools-scm>=8']
+requires = ['meson-python', 'nanobind>=2.15.0', 'setuptools-scm>=8']
 
 [tool.meson-python.args]
 setup = ["-Dbuildtype=release", "-Dcpp_args=['-O3']", "-Dc_args=['-O3']"]
+# Put the nanobind and robin-map sources in the sdist, so that it builds offline.
+dist = ["--include-subprojects"]
 
 [tool.setuptools_scm]
 version_file = "src/py21cmfast/_version.py"
