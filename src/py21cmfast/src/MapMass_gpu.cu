@@ -3,6 +3,8 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <math.h>
+#include <stdint.h>
+#include <string.h>
 #include <complex.h>
 #include <omp.h>
 #include <fftw3.h>
@@ -72,7 +74,7 @@ __global__ void perturb_density_field_kernel(
     bool perturb_on_high_res, bool use_2lpt,
     double vdf_2LPT_xy, double vdf_2LPT_z
     ) {
-    unsigned long long idx = blockIdx.x * blockDim.x + threadIdx.x;
+    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
 
     if (idx < DIM * DIM * d_para) {
 
@@ -236,6 +238,101 @@ __global__ void perturb_density_field_kernel(
     }
 }
 
+// ---------------------------------------------------------------------------
+// Device copies of the initial conditions, kept between calls.
+//
+// MapMass_gpu reads the same initial-conditions arrays at every redshift of a
+// simulation, so they are copied to the device once and kept. They are copied
+// again whenever the arrays given differ from the ones on the device: the key
+// is a 64-bit hash of the arrays' full contents, their sizes and the options
+// that choose them. A key on the host address alone is not safe, because a
+// second set of initial conditions in the same process (another seed, or the
+// next test) can be given memory at the address the first set had. Hashing
+// reads the arrays once on the host, which costs well under half of copying
+// them to the device.
+// ---------------------------------------------------------------------------
+
+#define N_IC_ARRAYS 7  // density, three velocities, three 2LPT velocities
+
+static float *ic_dev[N_IC_ARRAYS];
+static size_t ic_dev_bytes[N_IC_ARRAYS];
+static uint64_t ic_dev_key;
+static bool ic_dev_valid = false;
+
+// FNV-1a over 64-bit words, in eight independent lanes so that it vectorises
+static uint64_t hash_bytes(uint64_t seed, const void *data, size_t n) {
+    const uint64_t prime = 0x100000001b3ULL;
+    uint64_t lanes[8];
+    for (int l = 0; l < 8; l++) lanes[l] = seed + 0x9e3779b97f4a7c15ULL * (l + 1);
+    const unsigned char *bytes = (const unsigned char *)data;
+    size_t n_words = n / 8, i = 0;
+    for (; i + 8 <= n_words; i += 8) {
+        for (int l = 0; l < 8; l++) {
+            uint64_t w;
+            memcpy(&w, bytes + 8 * (i + l), 8);
+            lanes[l] = (lanes[l] ^ w) * prime;
+        }
+    }
+    uint64_t h = seed ^ (uint64_t)n;
+    for (int l = 0; l < 8; l++) h = (h ^ lanes[l]) * prime;
+    for (; i < n_words; i++) {
+        uint64_t w;
+        memcpy(&w, bytes + 8 * i, 8);
+        h = (h ^ w) * prime;
+    }
+    for (size_t j = 8 * n_words; j < n; j++) h = (h ^ bytes[j]) * prime;
+    return h;
+}
+
+// Return in d_out the device copies of the arrays MapMass_gpu reads: hires
+// density, then the three velocities and the three 2LPT velocities on the
+// perturbation grid (NULL when 2LPT is off), copying them first if needed.
+static void ic_device_arrays(InitialConditions *boxes, size_t vel_bytes, bool use_2lpt,
+                             float *d_out[N_IC_ARRAYS]) {
+    bool high_res = matter_options_global->PERTURB_ON_HIGH_RES;
+    const float *host[N_IC_ARRAYS] = {NULL};
+    size_t bytes[N_IC_ARRAYS] = {0};
+    host[0] = boxes->hires_density;
+    bytes[0] = TOT_NUM_PIXELS * sizeof(float);
+    host[1] = high_res ? boxes->hires_vx : boxes->lowres_vx;
+    host[2] = high_res ? boxes->hires_vy : boxes->lowres_vy;
+    host[3] = high_res ? boxes->hires_vz : boxes->lowres_vz;
+    if (use_2lpt) {
+        host[4] = high_res ? boxes->hires_vx_2LPT : boxes->lowres_vx_2LPT;
+        host[5] = high_res ? boxes->hires_vy_2LPT : boxes->lowres_vy_2LPT;
+        host[6] = high_res ? boxes->hires_vz_2LPT : boxes->lowres_vz_2LPT;
+    }
+    for (int i = 1; i < N_IC_ARRAYS; i++) bytes[i] = host[i] ? vel_bytes : 0;
+
+    uint64_t key = 0xcbf29ce484222325ULL;
+    key = hash_bytes(key, bytes, sizeof(bytes));
+    for (int i = 0; i < N_IC_ARRAYS; i++) {
+        if (host[i]) key = hash_bytes(key, host[i], bytes[i]);
+    }
+
+    if (!ic_dev_valid || key != ic_dev_key) {
+        ic_dev_valid = false;
+        for (int i = 0; i < N_IC_ARRAYS; i++) {
+            if (ic_dev[i] && ic_dev_bytes[i] != bytes[i]) {
+                cudaFree(ic_dev[i]);
+                ic_dev[i] = NULL;
+                ic_dev_bytes[i] = 0;
+            }
+            if (!host[i]) continue;
+            if (!ic_dev[i]) {
+                CATCH_CUDA_ERROR(cudaMalloc(&ic_dev[i], bytes[i]));
+                ic_dev_bytes[i] = bytes[i];
+            }
+            CATCH_CUDA_ERROR(cudaMemcpy(ic_dev[i], host[i], bytes[i], cudaMemcpyHostToDevice));
+        }
+        ic_dev_key = key;
+        ic_dev_valid = true;
+        LOG_DEBUG("MapMass_gpu: copied the initial conditions to the device (key %016llx)",
+                  (unsigned long long)key);
+    }
+    for (int i = 0; i < N_IC_ARRAYS; i++) d_out[i] = host[i] ? ic_dev[i] : NULL;
+}
+
 extern "C" double* MapMass_gpu(
     InitialConditions *boxes, double *resampled_box,
     int dimension, double f_pixel_factor, double init_growth_factor,
@@ -264,72 +361,22 @@ extern "C" double* MapMass_gpu(
         Throw(CUDAError);
     }
 
-    // Allocate device memory for density field
-    float* hires_density;
-    cudaMalloc(&hires_density, (TOT_NUM_PIXELS * sizeof(float))); // from 21cmFAST.h, outputs.py & indexing.h
-    cudaMemcpy(hires_density, boxes->hires_density, (TOT_NUM_PIXELS * sizeof(float)), cudaMemcpyHostToDevice);
-
-    err = cudaGetLastError();
-    if (err != cudaSuccess) {
-        LOG_ERROR("CUDA error: %s", cudaGetErrorString(err));
-        Throw(CUDAError);
-    }
-
-    // Allocate device memory and copy arrays to device as per user_params
-    float* hires_vx; // floats as per 21cmFAST.h
-    float* hires_vy;
-    float* hires_vz;
-    float* lowres_vx;
-    float* lowres_vy;
-    float* lowres_vz;
-    float* hires_vx_2LPT;
-    float* hires_vy_2LPT;
-    float* hires_vz_2LPT;
-    float* lowres_vx_2LPT;
-    float* lowres_vy_2LPT;
-    float* lowres_vz_2LPT;
-
-    if (matter_options_global->PERTURB_ON_HIGH_RES) {
-        cudaMalloc(&hires_vx, size_float);
-        cudaMalloc(&hires_vy, size_float);
-        cudaMalloc(&hires_vz, size_float);
-        cudaMemcpy(hires_vx, boxes->hires_vx, size_float, cudaMemcpyHostToDevice);
-        cudaMemcpy(hires_vy, boxes->hires_vy, size_float, cudaMemcpyHostToDevice);
-        cudaMemcpy(hires_vz, boxes->hires_vz, size_float, cudaMemcpyHostToDevice);
-    }
-    else {
-        cudaMalloc(&lowres_vx, size_float);
-        cudaMalloc(&lowres_vy, size_float);
-        cudaMalloc(&lowres_vz, size_float);
-        cudaMemcpy(lowres_vx, boxes->lowres_vx, size_float, cudaMemcpyHostToDevice);
-        cudaMemcpy(lowres_vy, boxes->lowres_vy, size_float, cudaMemcpyHostToDevice);
-        cudaMemcpy(lowres_vz, boxes->lowres_vz, size_float, cudaMemcpyHostToDevice);
-    }
-    // Allocate and copy 2LPT velocity arrays if using 2LPT algorithm
+    // Device copies of the initial-conditions arrays the kernel reads, kept from one call to the
+    // next (they are the same at every redshift of a simulation).
     bool use_2lpt = (matter_options_global->PERTURB_ALGORITHM == 2);
-    if (use_2lpt) {
-        if (matter_options_global->PERTURB_ON_HIGH_RES) {
-            cudaMalloc(&hires_vx_2LPT, size_float);
-            cudaMalloc(&hires_vy_2LPT, size_float);
-            cudaMalloc(&hires_vz_2LPT, size_float);
-            cudaMemcpy(hires_vx_2LPT, boxes->hires_vx_2LPT, size_float, cudaMemcpyHostToDevice);
-            cudaMemcpy(hires_vy_2LPT, boxes->hires_vy_2LPT, size_float, cudaMemcpyHostToDevice);
-            cudaMemcpy(hires_vz_2LPT, boxes->hires_vz_2LPT, size_float, cudaMemcpyHostToDevice);
-        }
-        else {
-            cudaMalloc(&lowres_vx_2LPT, size_float);
-            cudaMalloc(&lowres_vy_2LPT, size_float);
-            cudaMalloc(&lowres_vz_2LPT, size_float);
-            cudaMemcpy(lowres_vx_2LPT, boxes->lowres_vx_2LPT, size_float, cudaMemcpyHostToDevice);
-            cudaMemcpy(lowres_vy_2LPT, boxes->lowres_vy_2LPT, size_float, cudaMemcpyHostToDevice);
-            cudaMemcpy(lowres_vz_2LPT, boxes->lowres_vz_2LPT, size_float, cudaMemcpyHostToDevice);
-        }
-    }
-
-    err = cudaGetLastError();
-    if (err != cudaSuccess) {
-        LOG_ERROR("CUDA error: %s", cudaGetErrorString(err));
-        Throw(CUDAError);
+    float *ic[N_IC_ARRAYS];
+    ic_device_arrays(boxes, size_float, use_2lpt, ic);
+    float *hires_density = ic[0];
+    float *hires_vx = NULL, *hires_vy = NULL, *hires_vz = NULL;
+    float *lowres_vx = NULL, *lowres_vy = NULL, *lowres_vz = NULL;
+    float *hires_vx_2LPT = NULL, *hires_vy_2LPT = NULL, *hires_vz_2LPT = NULL;
+    float *lowres_vx_2LPT = NULL, *lowres_vy_2LPT = NULL, *lowres_vz_2LPT = NULL;
+    if (matter_options_global->PERTURB_ON_HIGH_RES) {
+        hires_vx = ic[1]; hires_vy = ic[2]; hires_vz = ic[3];
+        hires_vx_2LPT = ic[4]; hires_vy_2LPT = ic[5]; hires_vz_2LPT = ic[6];
+    } else {
+        lowres_vx = ic[1]; lowres_vy = ic[2]; lowres_vz = ic[3];
+        lowres_vx_2LPT = ic[4]; lowres_vy_2LPT = ic[5]; lowres_vz_2LPT = ic[6];
     }
 
     // Can't pass macro straight to kernel
@@ -371,32 +418,8 @@ extern "C" double* MapMass_gpu(
         Throw(CUDAError);
     }
 
-    // Deallocate device memory
+    // Free the output buffer; the initial conditions stay on the device for the next call
     cudaFree(d_resampled_box);
-    cudaFree(hires_density);
-
-    if (matter_options_global->PERTURB_ON_HIGH_RES) {
-        cudaFree(hires_vx);
-        cudaFree(hires_vy);
-        cudaFree(hires_vz);
-    }
-    else {
-        cudaFree(lowres_vx);
-        cudaFree(lowres_vy);
-        cudaFree(lowres_vz);
-    }
-    if (use_2lpt) {
-        if (matter_options_global->PERTURB_ON_HIGH_RES) {
-            cudaFree(hires_vx_2LPT);
-            cudaFree(hires_vy_2LPT);
-            cudaFree(hires_vz_2LPT);
-        }
-        else {
-            cudaFree(lowres_vx_2LPT);
-            cudaFree(lowres_vy_2LPT);
-            cudaFree(lowres_vz_2LPT);
-        }
-    }
 
     err = cudaGetLastError();
     if (err != cudaSuccess) {

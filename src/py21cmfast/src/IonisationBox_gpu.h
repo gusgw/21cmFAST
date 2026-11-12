@@ -1,33 +1,37 @@
 #ifndef _IONBOX_GPU_H
 #define _IONBOX_GPU_H
 
-#include <complex.h>
-#include <fftw3.h>
-// #include <cuda_runtime.h>
-
-#include "InputParameters.h"
-#include "OutputStructs.h"
+#include <stdbool.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-void init_ionbox_gpu_data(fftwf_complex **d_deltax_filtered,  // copies of pointers to pointers
-                          fftwf_complex **d_xe_filtered, float **d_y_arr, float **d_Fcoll,
-                          unsigned int nbins,  // nbins for Nion_conditional_table1D->y
-                          unsigned long long hii_tot_num_pixels,     // HII_TOT_NUM_PIXELS
-                          unsigned long long hii_kspace_num_pixels,  // HII_KSPACE_NUM_PIXELS
-                          unsigned int *threadsPerBlock, unsigned int *numBlocks);
-void calculate_fcoll_grid_gpu(IonizedBox *box,                   // for box->Fcoll
-                              fftwf_complex *h_deltax_filtered,  // members of fg_struct
-                              fftwf_complex *h_xe_filtered,
-                              double *f_coll_grid_mean,          // member of rspec
-                              fftwf_complex *d_deltax_filtered,  // device pointers
-                              fftwf_complex *d_xe_filtered, float *d_Fcoll, float *d_y_arr,
-                              unsigned long long hii_tot_num_pixels,     // HII_TOT_NUM_PIXELS
-                              unsigned long long hii_kspace_num_pixels,  // HII_KSPACE_NUM_PIXELS
-                              unsigned int *threadsPerBlock, unsigned int *numBlocks);
-void free_ionbox_gpu_data(fftwf_complex **d_deltax_filtered,  // copies of pointers to pointers
-                          fftwf_complex **d_xe_filtered, float **d_y_arr, float **d_Fcoll);
+
+// What the GPU conditional N_ion evaluation needs from IonisationBox.c (IonBoxConstants and the
+// global options), so that it follows calculate_conditional_nion and
+// evaluate_nion_conditional_acg/_mcg with interpolation tables.
+struct NionSpecGPU {
+    bool acg_table_2d;         // the ACG table is (delta, log10 Mturn ACG), else 1-D in delta
+    bool mturn_acg_from_grid;  // log10 Mturn ACG from the filtered grid (photoheating feedback)
+    bool mcgs;                 // need_mcgs_nion: MCGs, previous-redshift term and clipping
+    bool prev_term;            // the previous box has N_ion > 1e-4: evaluate the previous tables
+    double log10_mturn_acg_homogeneous;  // log10 Mturn ACG without the grid
+    double mcg_acg_mturn_limit;          // no MCGs when Mturn ACG exceeds this
+    double nion_prefactor_acg, nion_prefactor_mcg;
+    double log10_mturn_max;  // upper clip of the filtered turnover grids
+};
+
+// Evaluate the conditional N_ion of every cell from the device's filtered real-space grids
+// (padded FFTW layout) and copy the grids of N_ion to h_nion_acg (and h_nion_mcg with MCGs).
+// h_prev_nion_* are the previous box's grids at the same radius (read only with MCGs). The
+// totals are summed in double in a fixed order.
+void calculate_conditional_nion_gpu(const struct NionSpecGPU *spec, const int box_dim[3],
+                                    const float *d_deltax, const float *d_prev_deltax,
+                                    const float *d_log10_mturn_acg,
+                                    const float *d_log10_mturn_mcg, const float *h_prev_nion_acg,
+                                    const float *h_prev_nion_mcg, float *h_nion_acg,
+                                    float *h_nion_mcg, double *total_acg, double *total_mcg);
+void free_conditional_nion_gpu(void);
 
 #ifdef __cplusplus
 }

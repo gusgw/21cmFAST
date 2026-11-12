@@ -164,8 +164,38 @@ kernel has not been ported to upstream v4.3.1 yet." Both stages are for forge is
 filtering in `RadiationFields.c` and `IonisationBox.c` still goes through `filter_box`, so filter
 types 0 to 4 still run on the GPU and type 5 (multiple scattering) on the CPU, as before.
 
-The Ts "small-τ guard" named in PLAN.md (Phase 1) belongs to the GPU spin-temperature kernel of
-`f303ad38` (stage S8), which is not on this line; it is part of #9 and #10.
+Later on branch `9-gpu-stages` (forge issue #9), the ionisation stage went back onto the GPU in
+upstream's form: `calculate_conditional_nion_gpu` (`IonisationBox.cu`) evaluates the conditional
+N_ion of both populations, with the previous-redshift term, for Eulerian source grids with HMF
+interpolation tables, and reads the filtered grids the device has just made. The ionisation's
+warning above is replaced by one that names the cases still on the CPU: Lagrangian (halo) source
+grids, and runs without interpolation tables. The coeval outputs of the GPU build are bitwise
+identical before and after this change (park19, latest, simple, Munoz21 and Qin20 at tiny; Qin20
+and minihalos at small), so the device reproduces the CPU evaluation exactly on the same inputs.
+
+The spin-temperature side was then brought back onto the GPU on the same branch, in upstream's
+new structure:
+
+- The GPU SFRD stage (`calculate_sfrd_from_grid_gpu`, `compute_and_reduce`) was removed, with its
+  warning. Upstream evaluates the SFRD once per cell and snapshot (`EmissivityFields.c`) and no
+  longer reduces it at every shell, so the stage has no counterpart; the dead code also carried
+  the missing `__syncwarp` of PROJECT-FACTS §1.4 #9.
+- `one_shell_filter` (`RadiationFields.c`) runs wholly on the device for filter types 0 to 4
+  (`shell_filter_gpu`, `filtering.cu`): padding, cuFFT's forward transform, the normalisation,
+  the filter, the inverse transform and the clipping. Type 5 (multiple scattering) keeps FFTW and
+  the CPU filter, as before.
+- The per-cell spin temperature (`get_Ts_fast` for every cell of `ComputeTsBox`) runs on the GPU
+  (`ts_cells_kernel`, `SpinTemperatureBox.cu`) with every term of the CPU code: CMB and
+  Lyman-alpha heating, the small-τ21 expansion, and `kappa_10`, `kappa_10_pH` and
+  `kappa_10_elec` with their own branches, interpolating the CPU's own tables
+  (`get_kappa_spline_tables`, `get_lya_heating_table` in `heating_helper_progs.c`). This replaces
+  the S8 kernel of `f303ad38`, which omitted those terms (PROJECT-FACTS §1.4 #3, #4); that kernel
+  was not carried. The first box (above `Z_HEAT_MAX`) is still computed on the CPU.
+
+Still on the CPU in the spin-temperature step: the emissivity per cell (`EmissivityFields.c`),
+the setup of the frequency-integral tables (`RadiationFieldsSetup.c`) and the accumulation of each
+shell into the radiation fields (`accumulate_radiation_shell`), whose inputs change at every
+shell and come from Python.
 
 Still on the GPU, unchanged apart from the renames above: initial conditions
 (`InitialConditions_gpu.cu`, when `V_CB_MODEL` is off), the mass mapping in `PerturbedField.c`

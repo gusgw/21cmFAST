@@ -11,47 +11,36 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-// typedef struct sfrd_gpu_data {
-//     float *d_y_arr;
-//     float *d_dens_R_grid;
-//     float *d_sfrd_grid;
-//     double *d_ave_sfrd_buf;
-// } sfrd_gpu_data;
+/* Maximum allowed value for the kinetic temperature. Useful to set to avoid some spurious behaviour
+ when the code is run with redshift poor resolution and very high X-ray heating efficiency */
+#define MAX_TK (float)5e4
+
+// These are factors which only need to be calculated once per redshift
+struct spintemp_from_sfr_prefactors {
+    double Trad;                 // CMB temperature
+    double Trad_inv;             // inverse for acceleration (/ slower than * sometimes)
+    double Ts_prefactor;         // some volume factors
+    double xa_tilde_prefactor;   // lyman alpha prefactor
+    double xc_inverse;           // collisional prefactor
+    double dcomp_dzp_prefactor;  // compton prefactor
+    double Nb_zp;                // physical critical density (baryons)
+    double N_zp;                 // physical critical density
+    double hubble_zp;            // H(z)
+    double growth_zp;
+    double dgrowth_dzp;
+    double dt_dzp;
+};
 
 int ComputeTsBox(float redshift, float prev_redshift, PerturbedField *perturbed_field,
                  RadiationFields *radiation_fields, TsBox *previous_spin_temp,
                  InitialConditions *ini_boxes, TsBox *this_spin_temp);
 
-// GPU SFRD stage (SpinTemperatureBox.cu). Since the merge of upstream v4.3.1 these have no
-// caller: upstream removed calculate_sfrd_from_grid, which dispatched to them.
-unsigned int init_sfrd_gpu_data(float *dens_R_grid, float *sfrd_grid, unsigned long long num_pixels,
-                                unsigned int nbins, float **d_y_arr, float **d_dens_R_grid,
-                                float **d_sfrd_grid, double **d_ave_sfrd_buf);
-
-double calculate_sfrd_from_grid_gpu(RGTable1D_f *SFRD_conditional_table, float *dens_R_grid,
-                                    double *zpp_growth, int R_ct, float *sfrd_grid,
-                                    unsigned long long num_pixels, unsigned int threadsPerBlock,
-                                    float *d_y_arr, float *d_dens_R_grid, float *d_sfrd_grid,
-                                    double *d_ave_sfrd_buf, struct ScalingConstants *sc);
-
-void free_sfrd_gpu_data(float **d_y_arr, float **d_dens_R_grid, float **d_sfrd_grid,
-                        double **d_ave_sfrd_buf);
-
-// wrap pointers in struct
-// ------------------------------------------------------------------------------------------ void
-// calculate_sfrd_from_grid(int R_ct, float *dens_R_grid, float *Mcrit_R_grid, float *sfrd_grid,
-//                   float *sfrd_grid_mini, double *ave_sfrd, double *ave_sfrd_mini,
-//                   unsigned int threadsPerBlock, const sfrd_gpu_data *d_data);
-
-// unsigned int init_sfrd_gpu_data(float *dens_R_grid, float *sfrd_grid, unsigned long long
-// num_pixels,
-//                   unsigned int nbins, sfrd_gpu_data *d_data);
-
-// double calculate_sfrd_from_grid_gpu(RGTable1D_f *SFRD_conditional_table, float *dens_R_grid,
-//                   double *zpp_growth, int R_ct, float *sfrd_grid, unsigned long long num_pixels,
-//                   unsigned int threadsPerBlock, const sfrd_gpu_data *d_data);
-
-// void free_sfrd_gpu_data(sfrd_gpu_data *d_data);
+// The per-cell part of ComputeTsBox below Z_HEAT_MAX (get_Ts_fast for every cell) on the GPU
+// (SpinTemperatureBox.cu); it fills this_spin_temp from the same inputs.
+void compute_ts_cells_gpu(float zp, float dzp, const struct spintemp_from_sfr_prefactors *consts,
+                          const PerturbedField *perturbed_field,
+                          const RadiationFields *radiation_fields,
+                          const TsBox *previous_spin_temp, TsBox *this_spin_temp);
 
 #ifdef __cplusplus
 }
