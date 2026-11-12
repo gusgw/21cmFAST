@@ -97,15 +97,44 @@ if not omp.found()
     )
   endif
 endif
-gsl = dependency('gsl')
+# Library locations may be given explicitly, as upstream's CI does on macOS with
+# Homebrew (GSL_INC, GSL_LIB, FFTW_INC, FFTW_LIB, as the CFFI build read them).
+# When GSL_LIB is set it wins over pkg-config; FFTW_LIB is searched first.
+env_gsl_inc = run_command('printenv', 'GSL_INC', check: false).stdout().strip()
+env_gsl_lib = run_command('printenv', 'GSL_LIB', check: false).stdout().strip()
+env_fftw_inc = run_command('printenv', 'FFTW_INC', check: false).stdout().strip()
+env_fftw_lib = run_command('printenv', 'FFTW_LIB', check: false).stdout().strip()
+if env_gsl_lib != ''
+  message('GSL from GSL_LIB=' + env_gsl_lib + (env_gsl_inc != '' ? ' and GSL_INC=' + env_gsl_inc : ''))
+  gsl_inc = []
+  if env_gsl_inc != ''
+    gsl_inc = include_directories(env_gsl_inc, is_system: true)
+  endif
+  gsl = declare_dependency(
+    dependencies: [cc.find_library('gsl', dirs: [env_gsl_lib], required: true),
+                   cc.find_library('gslcblas', dirs: [env_gsl_lib], required: true)],
+    include_directories: gsl_inc,
+  )
+else
+  gsl = dependency('gsl')
+endif
 nanobind = dependency('nanobind', static: true)
 
 # FFTW single-precision with threading support.
 # Try pkg-config first, then cc.find_library with manual search paths.
 # Conda-forge fftw ships fftw3f.pc but often omits fftw3f_threads.pc;
 # it provides fftw3f_omp instead (OpenMP threading).
-fftw = dependency('fftw3f', required: false)
-fftw_threads = dependency('fftw3f_threads', required: false)
+if env_fftw_lib != ''
+  message('FFTW from FFTW_LIB=' + env_fftw_lib + (env_fftw_inc != '' ? ' and FFTW_INC=' + env_fftw_inc : ''))
+  fftw = cc.find_library('fftw3f', dirs: [env_fftw_lib], required: true)
+  fftw_threads = cc.find_library('fftw3f_threads', dirs: [env_fftw_lib], required: false)
+  if not fftw_threads.found()
+    fftw_threads = cc.find_library('fftw3f_omp', dirs: [env_fftw_lib], required: true)
+  endif
+else
+  fftw = dependency('fftw3f', required: false)
+  fftw_threads = dependency('fftw3f_threads', required: false)
+endif
 if not fftw_threads.found()
     fftw_threads = dependency('fftw3f_omp', required: false)
 endif
@@ -134,6 +163,9 @@ endif
 
 # Base dependencies (always needed)
 deps = [omp, gsl, nanobind, fftw, fftw_threads]
+if env_fftw_inc != ''
+  deps += declare_dependency(include_directories: include_directories(env_fftw_inc, is_system: true))
+endif
 
 # CUDA dependency (optional)
 # The root meson.build already checked for USE_CUDA environment variable and nvcc availability

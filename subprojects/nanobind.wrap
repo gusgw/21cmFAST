@@ -1,13 +1,14 @@
 [wrap-file]
-directory = nanobind-2.4.0
-source_url = https://github.com/wjakob/nanobind/archive/refs/tags/v2.4.0.tar.gz
-source_filename = nanobind-2.4.0.tar.gz
-source_hash = bb35deaed7efac5029ed1e33880a415638352f757d49207a8e6013fefb6c49a7
-patch_filename = nanobind_2.4.0-2_patch.zip
-patch_url = https://wrapdb.mesonbuild.com/v2/nanobind_2.4.0-2/get_patch
-patch_hash = cf493bda0b11ea4e8d9dd42229c3bbdd52af88cc4aedac75a1eccb102b86dd4a
-source_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/nanobind_2.4.0-2/nanobind-2.4.0.tar.gz
-wrapdb_version = 2.4.0-2
+directory = nanobind-2.15.0
+source_url = https://github.com/wjakob/nanobind/archive/refs/tags/v2.15.0.tar.gz
+source_filename = nanobind-2.15.0.tar.gz
+source_hash = 36c8760b3acb25643cd89d549782d8c67bd82ce54c6238608787c22a34fd490f
+source_fallback_url = https://wrapdb.mesonbuild.com/v2/nanobind_2.15.0-1/get_source/nanobind-2.15.0.tar.gz
+patch_filename = nanobind_2.15.0-1_patch.zip
+patch_url = https://wrapdb.mesonbuild.com/v2/nanobind_2.15.0-1/get_patch
+patch_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/nanobind_2.15.0-1/nanobind_2.15.0-1_patch.zip
+patch_hash = 4a3956c67792830e0c85dff3cf88b30a5547bd087c33842fa5f1596ca86ccabf
+wrapdb_version = 2.15.0-1
 
 [provide]
-nanobind = nanobind_dep
+dependency_names = nanobind
