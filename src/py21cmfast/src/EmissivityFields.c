@@ -239,6 +239,14 @@ IntegralProperties get_emissivity_fields_averages(EmissivityFields *emissivity_f
     return averages;
 }
 
+// The factor that rescales a box to the expected mean. A box whose mean is zero is
+// all zero (every emissivity field is non-negative), so it is left as it is: dividing
+// by its zero mean would fill it with NaN (0/0), as happens for the mini-halo SFRD
+// once the mini-halo turnover mass reaches the atomic-cooling one.
+static inline double mean_fix_factor(double expected, double box_mean) {
+    return box_mean != 0. ? expected / box_mean : 1.;
+}
+
 // This takes an EmissivityFields struct and fixes it's mean to exactly what we expect from the UMF
 // integrals.
 //   Generally should only be done for the fixed portion of the emissivities, since
@@ -255,35 +263,36 @@ void mean_fix_emissivities(double M_min, double M_max, EmissivityFields *emissiv
     index_huge idx;
 #pragma omp parallel for num_threads(simulation_options_global->N_THREADS) private(idx)
     for (idx = 0; idx < HII_TOT_NUM_PIXELS; idx++) {
-        emissivity_fields->n_ion[idx] *= averages_global.n_ion / averages_emissivity_fields.n_ion;
+        emissivity_fields->n_ion[idx] *=
+            mean_fix_factor(averages_global.n_ion, averages_emissivity_fields.n_ion);
         if (astro_options_global->USE_TS_FLUCT) {
             emissivity_fields->sfrd_acg[idx] *=
-                averages_global.sfrd_acg / averages_emissivity_fields.sfrd_acg;
-            emissivity_fields->xray_emissivity[idx] *=
-                averages_global.xray_emissivity / averages_emissivity_fields.xray_emissivity;
+                mean_fix_factor(averages_global.sfrd_acg, averages_emissivity_fields.sfrd_acg);
+            emissivity_fields->xray_emissivity[idx] *= mean_fix_factor(
+                averages_global.xray_emissivity, averages_emissivity_fields.xray_emissivity);
             if (astro_options_global->USE_MCGS) {
                 emissivity_fields->sfrd_mcg[idx] *=
-                    averages_global.sfrd_mcg / averages_emissivity_fields.sfrd_mcg;
+                    mean_fix_factor(averages_global.sfrd_mcg, averages_emissivity_fields.sfrd_mcg);
             }
         }
         if (source_model_uses_lagrangian_grids(matter_options_global->SOURCE_MODEL) &&
             uses_recombination(astro_options_global->RECOMB_MODEL)) {
-            emissivity_fields->fesc_weighted_sfrd[idx] *=
-                averages_global.fesc_weighted_sfrd / averages_emissivity_fields.fesc_weighted_sfrd;
+            emissivity_fields->fesc_weighted_sfrd[idx] *= mean_fix_factor(
+                averages_global.fesc_weighted_sfrd, averages_emissivity_fields.fesc_weighted_sfrd);
         }
 
         if (config_settings.EXTRA_EMISSIVITY_FIELDS) {
-            emissivity_fields->halo_number[idx] *=
-                averages_global.halo_number / averages_emissivity_fields.halo_number;
-            emissivity_fields->halo_mass_density[idx] *=
-                averages_global.halo_mass_density / averages_emissivity_fields.halo_mass_density;
+            emissivity_fields->halo_number[idx] *= mean_fix_factor(
+                averages_global.halo_number, averages_emissivity_fields.halo_number);
+            emissivity_fields->halo_mass_density[idx] *= mean_fix_factor(
+                averages_global.halo_mass_density, averages_emissivity_fields.halo_mass_density);
             emissivity_fields->stellar_mass_density_acg[idx] *=
-                averages_global.stellar_mass_density_acg /
-                averages_emissivity_fields.stellar_mass_density_acg;
+                mean_fix_factor(averages_global.stellar_mass_density_acg,
+                                averages_emissivity_fields.stellar_mass_density_acg);
             if (astro_options_global->USE_MCGS) {
                 emissivity_fields->stellar_mass_density_mcg[idx] *=
-                    averages_global.stellar_mass_density_mcg /
-                    averages_emissivity_fields.stellar_mass_density_mcg;
+                    mean_fix_factor(averages_global.stellar_mass_density_mcg,
+                                    averages_emissivity_fields.stellar_mass_density_mcg);
             }
         }
     }
