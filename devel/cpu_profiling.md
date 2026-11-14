@@ -8,25 +8,10 @@ This guide documents tools and techniques for profiling CPU performance in 21cmF
 
 ```bash
 # Profile a script and save results
-python -m cProfile -o profile.pstats script/batchC/simple-coeval-small.py
+python -m cProfile -o profile.pstats devel/profile_example.py
 
 # View results with pstats
 python -c "import pstats; p = pstats.Stats('profile.pstats'); p.sort_stats('cumulative').print_stats(20)"
-```
-
-### Using the Profiling Script
-
-The repository includes `script/profile.sh` for batch profiling:
-
-```bash
-# Profile with CPU build
-./script/profile.sh -n 3 -t cpu-test -v venv.cpu
-
-# Profile with GPU build
-./script/profile.sh -n 3 -t gpu-test -v venv -g
-
-# Profile main branch
-./script/profile.sh -n 3 -t main-ref -v venv.main
 ```
 
 ### Visualizing cProfile Results
@@ -45,7 +30,7 @@ snakeviz profile.pstats
 
 ```bash
 # Record performance data
-perf record -g python script/batchC/simple-coeval-small.py
+perf record -g python devel/profile_example.py
 
 # View report interactively
 perf report
@@ -58,13 +43,13 @@ perf report --stdio > perf_report.txt
 
 ```bash
 # CPU cycles
-perf record -e cycles -g python script.py
+perf record -e cycles -g python devel/profile_example.py
 
 # Cache misses
-perf record -e cache-misses -g python script.py
+perf record -e cache-misses -g python devel/profile_example.py
 
 # Branch mispredictions
-perf record -e branch-misses -g python script.py
+perf record -e branch-misses -g python devel/profile_example.py
 ```
 
 ### Flame Graphs
@@ -74,7 +59,7 @@ perf record -e branch-misses -g python script.py
 git clone https://github.com/brendangregg/FlameGraph.git
 
 # Generate flame graph
-perf record -g python script.py
+perf record -g python devel/profile_example.py
 perf script | FlameGraph/stackcollapse-perf.pl | FlameGraph/flamegraph.pl > flamegraph.svg
 ```
 
@@ -84,7 +69,7 @@ perf script | FlameGraph/stackcollapse-perf.pl | FlameGraph/flamegraph.pl > flam
 
 ```bash
 # Start debugger
-gdb --args python script/batchC/simple-coeval-small.py
+gdb --args python devel/profile_example.py
 
 # Common commands:
 # run          - start execution
@@ -122,7 +107,7 @@ Use the suppression files in `devel/` to reduce noise from Python:
 valgrind --suppressions=devel/valgrind-python.supp \
          --suppressions=devel/valgrind-suppress-all-but-c.supp \
          --leak-check=full \
-         python script.py
+         python devel/profile_example.py
 ```
 
 ### Python Memory Profiling
@@ -146,17 +131,17 @@ export OMP_NUM_THREADS=4
 export OMP_DISPLAY_ENV=TRUE
 
 # Run with timing
-python script.py
+python devel/profile_example.py
 ```
 
 ### Intel VTune (if available)
 
 ```bash
 # Basic hotspot analysis
-vtune -collect hotspots python script.py
+vtune -collect hotspots python devel/profile_example.py
 
 # Thread analysis
-vtune -collect threading python script.py
+vtune -collect threading python devel/profile_example.py
 ```
 
 ## Performance Metrics
@@ -173,30 +158,29 @@ vtune -collect threading python script.py
 
 ```bash
 # Time execution
-time python script.py
+time python devel/profile_example.py
 
 # Memory high-water mark
-/usr/bin/time -v python script.py
+/usr/bin/time -v python devel/profile_example.py
 
 # CPU usage
-perf stat python script.py
+perf stat python devel/profile_example.py
 ```
 
 ## Example: Full Profiling Session
 
 ```bash
-# 1. Build with debug symbols
-cd install/21cmFAST/cpu-build-v4
+# 1. Build with debug symbols (from the repository root)
 PY21C_OPT_LEVEL=debug pip install -e . --no-deps
 
 # 2. Run cProfile
-python -m cProfile -o profile.pstats script/batchC/simple-coeval-small.py
+python -m cProfile -o profile.pstats devel/profile_example.py
 
 # 3. Run perf
-perf record -g python script/batchC/simple-coeval-small.py
+perf record -g python devel/profile_example.py
 
 # 4. Check memory
-valgrind --leak-check=summary python script/batchC/simple-coeval-small.py
+valgrind --leak-check=summary python devel/profile_example.py
 
 # 5. Rebuild for production
 PY21C_OPT_LEVEL=release pip install -e . --no-deps
@@ -204,7 +188,7 @@ PY21C_OPT_LEVEL=release pip install -e . --no-deps
 
 ## See Also
 
-- `script/profile.sh` - Batch profiling script
-- `script/plot.py` - Generate timing plots
+- `devel/profile_example.py` - The example workload used above
+- `devel/gpu_profiling.md` - GPU profiling guide
 - `devel/valgrind-python.supp` - Valgrind suppression file
 - `devel/performance.py` - Performance measurement utilities

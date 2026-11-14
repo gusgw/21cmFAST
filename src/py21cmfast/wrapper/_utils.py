@@ -17,16 +17,16 @@ def _nanobind_initialise_return_value(arg_string, out_shape=(1,)):
     Currently only works with wrapped structures or numpy arrays.
     """
     # If it's a wrapped class, return the class
-    if "py21cmfast.c_21cmfast" in arg_string:
-        return getattr(lib, arg_string.split("py21cmfast.c_21cmfast")[-1])()
+    if "py21cmfast.c_21cmfast." in arg_string:
+        return getattr(lib, arg_string.split("py21cmfast.c_21cmfast.")[-1].strip())()
 
     if "*" in arg_string or "ndarray" in arg_string:
         base_type = arg_string.split("dtype=")[1].split("]")[0]
         return np.zeros(out_shape, dtype=getattr(np, base_type))
 
     raise ValueError(
-        f"Cannot create a zero-initialised object of type {arg_string}."
-        "As it is not a pointer, array or class. Please check the function signature."
+        f"Cannot create a zero-initialised object of type {arg_string}, "
+        "as it is not a pointer, array or class. Please check the function signature."
     )
 
 
