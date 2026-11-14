@@ -12,6 +12,9 @@
 #include "cuda_utils.cuh"
 #include "interp_tables.cuh"
 #include "DeviceConstants.cuh"
+#include "cexcept.h"
+#include "exceptions.h"
+#include "logger.h"
 
 #include "interpolation.cu"
 
@@ -36,9 +39,9 @@ void copyTablesToDevice(RGTable1D h_Nhalo_table, RGTable1D h_Mcoll_table, RGTabl
     if (h_Nhalo_table.n_bin > device_n_max){
         // TODO: allocate a global-memory y_arr for tables larger than the
         // __constant__ buffer instead of failing here.
-        printf("GPU interp-table error: Nhalo table n_bin=%d exceeds device_n_max=%d\n",
-               h_Nhalo_table.n_bin, device_n_max);
-        exit(EXIT_FAILURE);
+        LOG_ERROR("GPU interpolation tables: the Nhalo table has %d bins, more than the %d the "
+                  "device buffer holds", h_Nhalo_table.n_bin, device_n_max);
+        Throw(CUDAError);
     }
     else{
         CALL_CUDA(cudaMemcpyToSymbol(d_Nhalo_yarr, h_Nhalo_table.y_arr, size_Nhalo_yarr, 0, cudaMemcpyHostToDevice));
@@ -55,7 +58,9 @@ void copyTablesToDevice(RGTable1D h_Nhalo_table, RGTable1D h_Mcoll_table, RGTabl
     // get a copy of Mcoll table
     RGTable1D h_Mcoll_table_to_device = h_Mcoll_table;
     if (h_Mcoll_table.n_bin > device_n_max){
-        return;
+        LOG_ERROR("GPU interpolation tables: the Mcoll table has %d bins, more than the %d the "
+                  "device buffer holds", h_Mcoll_table.n_bin, device_n_max);
+        Throw(CUDAError);
     }
     else{
         CALL_CUDA(cudaMemcpyToSymbol(d_Mcoll_yarr, h_Mcoll_table.y_arr, size_Mcoll_yarr, 0, cudaMemcpyHostToDevice));

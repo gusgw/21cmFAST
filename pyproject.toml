@@ -91,7 +91,6 @@ dev = [
     "sphinx-rtd-theme",
 ]
 
-# UPDATE THESE
 [project.urls]
 Homepage="https://github.com/21cmFAST/21cmFAST"
 Documentation="https://21cmfast.readthedocs.io/"
@@ -113,7 +112,8 @@ dist = ["--include-subprojects"]
 
 [tool.setuptools_scm]
 version_file = "src/py21cmfast/_version.py"
-fallback_version = "4.2.0"
+parentdir_prefix_version = "21cmFAST-"
+fallback_version = "0.0.0"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
