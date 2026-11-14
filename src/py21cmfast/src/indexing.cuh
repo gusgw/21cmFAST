@@ -72,6 +72,14 @@
 // Device-compatible indexing functions
 // -------------------------------------------------------------------------------------
 
+// Device version of wrap_coord (indexing.c): wrap an integer cell index into [0, size)
+__device__ __host__ inline void wrap_coord_d(int idx[3], const int size[3]) {
+    for (int a = 0; a < 3; a++) {
+        while (idx[a] >= size[a]) idx[a] -= size[a];
+        while (idx[a] < 0) idx[a] += size[a];
+    }
+}
+
 // Indexing a 3D array stored in a 1D array
 __device__ __host__ inline unsigned long long grid_index_general_d(int x, int y, int z, int dim[3]) {
     return (z) + (dim[2] + 0llu) * (y + (dim[1] + 0llu) * x);

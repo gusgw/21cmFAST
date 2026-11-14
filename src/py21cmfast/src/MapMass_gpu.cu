@@ -18,6 +18,7 @@
 #include "logger.h"
 #include "Constants.h"
 #include "indexing.h"
+#include "indexing.cuh"
 #include "InputParameters.h"
 #include "OutputStructs.h"
 #include "cosmology.h"
@@ -27,14 +28,15 @@
 
 #include "PerturbedField.h"
 
-// #define R_INDEX(x,y,z)((unsigned long long)((z)+D_PARA*((y)+D*(x))))
+// R_INDEX and HII_R_INDEX for the kernel, through the shared grid_index_general_d (indexing.cuh).
 __device__ inline unsigned long long compute_R_INDEX(int i, int j, int k, int dim, long long d_para) {
-    return k + d_para * (j + dim * i);
+    int d[3] = {dim, dim, (int)d_para};
+    return grid_index_general_d(i, j, k, d);
 }
 
-// #define HII_R_INDEX(x,y,z)((unsigned long long)((z)+HII_D_PARA*((y)+HII_D*(x))))
 __device__ inline unsigned long long compute_HII_R_INDEX(int i, int j, int k, int hii_d, long long hii_d_para) {
-    return k + hii_d_para * (j + hii_d * i);
+    int d[3] = {hii_d, hii_d, (int)hii_d_para};
+    return grid_index_general_d(i, j, k, d);
 }
 
 // Is const needed as well as __restrict__?
@@ -122,20 +124,17 @@ __global__ void perturb_density_field_kernel(
             pos_z += (double)vel_z * vdf_z;
         }
         else {
-            // TODO: refactor to share resample_index()/wrap_coord() with the
-            // CPU implementation (MapMass.c) instead of duplicating the
-            // arithmetic here as device code.
             // Match CPU resample_index exactly: idx_out = (int)(idx_in * dim_ratio + 0.5)
             HII_i = (int)(i * dim_ratio_vel + 0.5);
             HII_j = (int)(j * dim_ratio_vel + 0.5);
             HII_k = (int)(k * dim_ratio_vel + 0.5);
             // Match CPU wrap_coord: wrap into [0, hii_d)
-            while (HII_i >= hii_d) HII_i -= hii_d;
-            while (HII_i < 0) HII_i += hii_d;
-            while (HII_j >= hii_d) HII_j -= hii_d;
-            while (HII_j < 0) HII_j += hii_d;
-            while (HII_k >= hii_d_para) HII_k -= hii_d_para;
-            while (HII_k < 0) HII_k += hii_d_para;
+            {
+                int c[3] = {HII_i, HII_j, HII_k};
+                int n[3] = {(int)hii_d, (int)hii_d, (int)hii_d_para};
+                wrap_coord_d(c, n);
+                HII_i = c[0]; HII_j = c[1]; HII_k = c[2];
+            }
             HII_index = compute_HII_R_INDEX(HII_i, HII_j, HII_k, hii_d, hii_d_para);
             // Apply velocity displacement in dens_dim units (matches CPU)
             vel_x = lowres_vx[HII_index];
@@ -188,21 +187,16 @@ __global__ void perturb_density_field_kernel(
         double d_y = pos_y - (double)yi;
         double d_z = pos_z - (double)zi;
 
-        // Wrap base indices into [0, out_dim) (matches CPU wrap_coord)
-        while (xi >= out_dim_xy) xi -= out_dim_xy;
-        while (xi < 0) xi += out_dim_xy;
-        while (yi >= out_dim_xy) yi -= out_dim_xy;
-        while (yi < 0) yi += out_dim_xy;
-        while (zi >= out_dim_z) zi -= out_dim_z;
-        while (zi < 0) zi += out_dim_z;
-
-        // Wrap +1 indices
-        while (xp1 >= out_dim_xy) xp1 -= out_dim_xy;
-        while (xp1 < 0) xp1 += out_dim_xy;
-        while (yp1 >= out_dim_xy) yp1 -= out_dim_xy;
-        while (yp1 < 0) yp1 += out_dim_xy;
-        while (zp1 >= out_dim_z) zp1 -= out_dim_z;
-        while (zp1 < 0) zp1 += out_dim_z;
+        // Wrap the base and +1 indices into [0, out_dim) (as the CPU's wrap_coord)
+        {
+            int n[3] = {out_dim_xy, out_dim_xy, out_dim_z};
+            int c[3] = {xi, yi, zi};
+            int cp[3] = {xp1, yp1, zp1};
+            wrap_coord_d(c, n);
+            wrap_coord_d(cp, n);
+            xi = c[0]; yi = c[1]; zi = c[2];
+            xp1 = cp[0]; yp1 = cp[1]; zp1 = cp[2];
+        }
 
         // CIC weights (matches CPU: t = 1 - d)
         double t_x = 1.0 - d_x;
@@ -428,4 +422,27 @@ extern "C" double* MapMass_gpu(
     }
 
     return resampled_box;
+}
+
+// The GPU counterpart of move_grid_masses (map_mass.c): the growth and velocity factors in double
+// precision, as the CPU code computes them, then MapMass_gpu on the output grid out_dim.
+extern "C" void move_grid_masses_gpu(double redshift, InitialConditions *boxes,
+                                     double *resampled_box, int out_dim[3]) {
+    double growth_factor = dicke(redshift);
+    double f_pixel_factor =
+        (double)simulation_options_global->DIM / (double)simulation_options_global->HII_DIM;
+    double init_growth_factor = dicke(simulation_options_global->INITIAL_REDSHIFT);
+    double velocity_scale =
+        (growth_factor - init_growth_factor) / simulation_options_global->BOX_LEN;
+    double velocity_scale_z =
+        (growth_factor - init_growth_factor) /
+        (simulation_options_global->BOX_LEN * simulation_options_global->NON_CUBIC_FACTOR);
+    // 2LPT: D2 = -(3/7) * D1^2
+    double displacement_factor_2LPT = -(3.0 / 7.0) * growth_factor * growth_factor;
+    double init_displacement_factor_2LPT = -(3.0 / 7.0) * init_growth_factor * init_growth_factor;
+    double velocity_scale_2LPT =
+        (displacement_factor_2LPT - init_displacement_factor_2LPT) / simulation_options_global->BOX_LEN;
+    double velocity_scale_2LPT_z = velocity_scale_2LPT / simulation_options_global->NON_CUBIC_FACTOR;
+    MapMass_gpu(boxes, resampled_box, out_dim[0], f_pixel_factor, init_growth_factor,
+                velocity_scale, velocity_scale_z, velocity_scale_2LPT, velocity_scale_2LPT_z);
 }

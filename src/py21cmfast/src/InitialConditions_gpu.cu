@@ -32,6 +32,7 @@
 #include "InputParameters.h"
 #include "OutputStructs.h"
 #include "indexing.h"
+#include "InitialConditions.h"
 #include "indexing.cuh"
 #include "dft.h"
 #include "filtering.h"
@@ -469,72 +470,8 @@ extern "C" int ComputeInitialConditions_gpu(unsigned long long random_seed, Init
             LOG_DEBUG("Generated random field");
 
             // ============ CPU: Adjust complex conjugates ============
-            // Keep on CPU for now (small operation, complex indexing)
-            // Using float pointer to access real/imag parts directly (CUDA-compatible)
-
-            float *box_float = (float *)HIRES_box;
-
-        // Helper macro for accessing real and imag parts
-        #define BOX_REAL(idx) box_float[2*(idx)]
-        #define BOX_IMAG(idx) box_float[2*(idx) + 1]
-
-        // corners - set to real-only (zero imag) or zero
-        BOX_REAL(C_INDEX(0, 0, 0)) = 0; BOX_IMAG(C_INDEX(0, 0, 0)) = 0;
-
-        BOX_IMAG(C_INDEX(0, 0, MIDDLE_PARA)) = 0;
-        BOX_IMAG(C_INDEX(0, MIDDLE, 0)) = 0;
-        BOX_IMAG(C_INDEX(0, MIDDLE, MIDDLE_PARA)) = 0;
-        BOX_IMAG(C_INDEX(MIDDLE, 0, 0)) = 0;
-        BOX_IMAG(C_INDEX(MIDDLE, 0, MIDDLE_PARA)) = 0;
-        BOX_IMAG(C_INDEX(MIDDLE, MIDDLE, 0)) = 0;
-        BOX_IMAG(C_INDEX(MIDDLE, MIDDLE, MIDDLE_PARA)) = 0;
-
-#pragma omp parallel shared(box_float) private(i, j, k) num_threads(simulation_options_global->N_THREADS)
-        {
-#pragma omp for
-            for (i = 1; i < MIDDLE; i++) {
-                for (j = 0; j <= MIDDLE; j += MIDDLE) {
-                    for (k = 0; k <= MIDDLE_PARA; k += MIDDLE_PARA) {
-                        unsigned long long src_idx = C_INDEX((simulation_options_global->DIM) - i, j, k);
-                        unsigned long long dst_idx = C_INDEX(i, j, k);
-                        BOX_REAL(dst_idx) = BOX_REAL(src_idx);
-                        BOX_IMAG(dst_idx) = -BOX_IMAG(src_idx);  // conjugate
-                    }
-                }
-                for (j = 1; j < MIDDLE; j++) {
-                    for (k = 0; k <= MIDDLE_PARA; k += MIDDLE_PARA) {
-                        unsigned long long src_idx = C_INDEX((simulation_options_global->DIM) - i,
-                                                             (simulation_options_global->DIM) - j, k);
-                        unsigned long long dst_idx = C_INDEX(i, j, k);
-                        BOX_REAL(dst_idx) = BOX_REAL(src_idx);
-                        BOX_IMAG(dst_idx) = -BOX_IMAG(src_idx);
-
-                        src_idx = C_INDEX((simulation_options_global->DIM) - i, j, k);
-                        dst_idx = C_INDEX(i, (simulation_options_global->DIM) - j, k);
-                        BOX_REAL(dst_idx) = BOX_REAL(src_idx);
-                        BOX_IMAG(dst_idx) = -BOX_IMAG(src_idx);
-                    }
-                }
-            }
-        }
-
-#pragma omp parallel shared(box_float) private(i, j, k) num_threads(simulation_options_global->N_THREADS)
-        {
-#pragma omp for
-            for (i = 0; i <= MIDDLE; i += MIDDLE) {
-                for (j = 1; j < MIDDLE; j++) {
-                    for (k = 0; k <= MIDDLE_PARA; k += MIDDLE_PARA) {
-                        unsigned long long src_idx = C_INDEX(i, (simulation_options_global->DIM) - j, k);
-                        unsigned long long dst_idx = C_INDEX(i, j, k);
-                        BOX_REAL(dst_idx) = BOX_REAL(src_idx);
-                        BOX_IMAG(dst_idx) = -BOX_IMAG(src_idx);
-                    }
-                }
-            }
-        }
-
-        #undef BOX_REAL
-        #undef BOX_IMAG
+            // The same function as the CPU build (InitialConditions.c), on the host box.
+            adj_complex_conj(HIRES_box);
 
         LOG_DEBUG("Adjusted complex conjugates");
 

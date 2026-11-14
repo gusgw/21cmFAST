@@ -42,6 +42,11 @@ struct NionTables {
     struct DeviceTable2D acg_2d, mcg_2d, acg_2d_prev, mcg_2d_prev;
 };
 
+// These two follow the single-precision table functions of interpolation.c
+// (EvaluateRGTable1D_f, EvaluateRGTable2D_f) that the ionisation uses, on a flat device copy of
+// the float tables, and clamp a bin outside the table and count it. interpolation.cu has the
+// double-precision RGTable1D/RGTable2D versions, which neither clamp nor read float tables, so
+// they cannot be shared.
 // EvaluateRGTable1D_f (interpolation.c), which clamps the bin to the table.
 __device__ inline double eval_table_1d(double x, const struct DeviceTable1D &t,
                                        unsigned int *oob) {
