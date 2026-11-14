@@ -7,29 +7,18 @@ project('21cmFAST', ['c', 'cpp'],
 # ==============================================================================
 # Environment Variable Handling
 # ==============================================================================
-# PY21C_USE_CUDA takes precedence over USE_CUDA (for consistency with other PY21C_ variables)
-# USE_CUDA is kept for backwards compatibility
+# PY21C_USE_CUDA=TRUE asks for the GPU build.
 
 py21c_cuda_str = run_command('printenv', 'PY21C_USE_CUDA', check: false).stdout().strip()
-use_cuda_str = run_command('printenv', 'USE_CUDA', check: false).stdout().strip()
 
 if py21c_cuda_str != ''
-    # PY21C_USE_CUDA takes precedence
+    # PY21C_USE_CUDA wins over the meson option use_cuda
     if py21c_cuda_str == 'TRUE'
         env_cuda_flag = true
         message('CUDA enabled via PY21C_USE_CUDA=TRUE')
     else
         env_cuda_flag = false
         message('CUDA disabled via PY21C_USE_CUDA=' + py21c_cuda_str)
-    endif
-elif use_cuda_str != ''
-    # Fall back to USE_CUDA
-    if use_cuda_str == 'TRUE'
-        env_cuda_flag = true
-        message('CUDA enabled via USE_CUDA=TRUE')
-    else
-        env_cuda_flag = false
-        message('CUDA disabled via USE_CUDA=' + use_cuda_str)
     endif
 else
     # Fall back to meson option

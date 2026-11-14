@@ -215,7 +215,6 @@ class TestGPUCPUComparison:
     Reference data should be stored in tests/data/gpu_parity_reference/.
 
     To generate reference data from the CPU build:
-        cd install/21cmFAST/cpu-build-v4
         python -c "
         import numpy as np
         import py21cmfast as p21c

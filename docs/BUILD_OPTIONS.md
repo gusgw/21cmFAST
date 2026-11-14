@@ -6,7 +6,6 @@ This document describes the environment variables that control the build configu
 
 | Variable           | Values                    | Default   | Description                            |
 |--------------------|---------------------------|-----------|----------------------------------------|
-| `USE_CUDA`         | `TRUE` / `FALSE`          | `FALSE`   | Enable GPU build (legacy)              |
 | `PY21C_USE_CUDA`   | `TRUE` / `FALSE`          | `FALSE`   | Enable GPU build                       |
 | `PY21C_OPT_LEVEL`  | `debug`/`release`/`fast`  | `release` | Optimization level                     |
 | `PY21C_DEBUG`      | `TRUE`                    | (unset)   | Force debug mode                       |
@@ -15,24 +14,16 @@ This document describes the environment variables that control the build configu
 
 ## Detailed Description
 
-### PY21C_USE_CUDA / USE_CUDA
+### PY21C_USE_CUDA
 
 Controls whether CUDA GPU support is enabled during compilation.
 
-- `PY21C_USE_CUDA` takes precedence over `USE_CUDA` if both are set
-- `USE_CUDA` is retained for backwards compatibility
 - Requires `nvcc` to be available in the PATH
 
 **Example:**
 ```bash
 # Enable CUDA
 PY21C_USE_CUDA=TRUE pip install -e . --no-deps
-
-# Legacy (also works)
-USE_CUDA=TRUE pip install -e . --no-deps
-
-# PY21C_USE_CUDA overrides USE_CUDA
-USE_CUDA=TRUE PY21C_USE_CUDA=FALSE pip install -e .  # CUDA disabled
 ```
 
 ### PY21C_OPT_LEVEL
@@ -106,8 +97,7 @@ PGO is a two-phase process:
 ```bash
 # Phase 1: Generate profile data
 PY21C_PGO_PHASE=generate pip install -e . --no-deps
-python script/batchC/park19-coeval-small.py
-python script/batchC/Munoz21-coeval-small.py
+# ...run representative simulations here...
 
 # Phase 2: Use profile data (keep .gcda files from phase 1)
 rm -rf build/ builddir/ src/py21cmfast/*.so
@@ -150,6 +140,5 @@ PY21C_USE_CUDA=TRUE PY21C_CUDA_DEBUG=TRUE pip install -e . --no-deps
 
 ## Precedence Rules
 
-1. `PY21C_USE_CUDA` takes precedence over `USE_CUDA`
-2. `PY21C_DEBUG=TRUE` overrides `PY21C_OPT_LEVEL` to `debug`
-3. Environment variables take precedence over meson options
+1. `PY21C_DEBUG=TRUE` overrides `PY21C_OPT_LEVEL` to `debug`
+2. Environment variables take precedence over meson options

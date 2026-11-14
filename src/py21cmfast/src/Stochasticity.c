@@ -3,7 +3,6 @@
  * other halo relations.*/
 #include "Stochasticity.h"
 
-#include <gsl/gsl_cblas.h>
 #include <gsl/gsl_randist.h>
 #include <gsl/gsl_rng.h>
 #include <math.h>
@@ -158,21 +157,6 @@ void stoc_set_consts_z(struct HaloSamplingConstants *const_struct, double redshi
 
     LOG_DEBUG("Done.");
     return;
-}
-
-double get_max_nhalo(struct HaloSamplingConstants *const_struct, float *halo_masses, int size) {
-    int idx_max = cblas_isamax(size, halo_masses, 1);
-    float mass_max = halo_masses[idx_max];
-    double ln_mm = log(mass_max);
-    double sigma_cond = evaluate_sigma(ln_mm);
-    double delta = get_delta_crit(matter_options_global->HMF, sigma_cond, const_struct->growth_in) /
-                   const_struct->growth_in * const_struct->growth_out;
-    int n_exp = evaluate_nhalo_conditional(ln_mm, const_struct->growth_out, const_struct->lnM_min,
-                                           const_struct->lnM_max_tb, mass_max, sigma_cond, delta);
-    // upstream's nhalo_conditional is per unit volume (scaled by RHOcrit * OMm), as in
-    // stoc_set_consts_cond
-    double expected_N = n_exp * mass_max / (RHOcrit * cosmo_params_global->OMm);
-    return expected_N;
 }
 
 // set the constants which are calculated once per condition
@@ -882,6 +866,7 @@ int sample_halo_grids(gsl_rng **rng_arr, double redshift, float *dens_field,
                         // sometimes halos are subtracted from the sample (set to zero)
                         // we do not want to save these
                         if (hm_buf[i] < simulation_options_global->SAMPLER_MIN_MASS) continue;
+
                         if (count >= arraysize_local) {
                             out_of_buffer = true;
 #pragma omp critical
@@ -1171,6 +1156,7 @@ int sample_halo_progenitors(gsl_rng **rng_arr, double z_in, double z_out, HaloCa
     return 0;
 }
 
+// function that talks between the structures (Python objects) and the sampling functions
 int stochastic_halofield(random_huge seed, float redshift_desc, float redshift, float *dens_field,
                          float *halo_overlap_box, HaloCatalog *halos_desc, HaloCatalog *halos) {
     if (redshift_desc > 0 && halos_desc->n_halos == 0) {
@@ -1236,6 +1222,7 @@ int stochastic_halofield(random_huge seed, float redshift_desc, float redshift, 
         sample_halo_progenitors(rng_stoc, redshift_desc, redshift, halos_desc, halos,
                                 &hs_constants);
     }
+
     LOG_DEBUG("Found %llu Halos", halos->n_halos);
 
     if (halos->n_halos >= 3) {

@@ -3,8 +3,9 @@
 
     Random numbers are generated on the CPU (GSL) so that a given seed
     produces bit-for-bit identical initial conditions on CPU and GPU;
-    cuFFT performs the FFTs and the velocity-field computation, complex
-    conjugate adjustment and subsampling all run on the device.
+    cuFFT performs the FFTs, and the velocity-field computation and the
+    subsampling run on the device; the complex-conjugate adjustment of the
+    k-space box runs on the CPU, as in InitialConditions.c.
 */
 
 #include <stdlib.h>
@@ -102,81 +103,6 @@ __global__ void compute_velocity_kernel(
     float factor = k_comp / k_sq / volume;
     // Multiply by i: (a + bi) * i = -b + ai
     box[idx] = make_cuFloatComplex(-cuCimagf(val) * factor, cuCrealf(val) * factor);
-}
-
-// ============================================================================
-// GPU Kernel: Complex conjugate adjustment for Hermitian symmetry
-// ============================================================================
-// Enforces the complex conjugate relations required for a real-valued FFT result
-// This operates on the k=0 and k=N/2 planes
-
-__global__ void adjust_complex_conj_kernel(
-    cuFloatComplex *box,
-    int dimension,
-    int midpoint,
-    int midpoint_para
-) {
-    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
-
-    // This kernel handles the edge cases for Hermitian symmetry
-    // We'll launch this with enough threads to cover MIDDLE iterations
-
-    if (idx >= (unsigned long long)midpoint) return;
-
-    int i = idx + 1;  // i goes from 1 to MIDDLE-1
-
-    // j corners (j = 0 or MIDDLE)
-    for (int j = 0; j <= midpoint; j += midpoint) {
-        for (int k = 0; k <= midpoint_para; k += midpoint_para) {
-            unsigned long long src_idx = k + (midpoint_para + 1) * (j + (unsigned long long)dimension * (dimension - i));
-            unsigned long long dst_idx = k + (midpoint_para + 1) * (j + (unsigned long long)dimension * i);
-            cuFloatComplex src_val = box[src_idx];
-            box[dst_idx] = make_cuFloatComplex(cuCrealf(src_val), -cuCimagf(src_val));
-        }
-    }
-
-    // All of j (j from 1 to MIDDLE-1)
-    for (int j = 1; j < midpoint; j++) {
-        for (int k = 0; k <= midpoint_para; k += midpoint_para) {
-            // HIRES_box[C_INDEX(i, j, k)] = conjf(HIRES_box[C_INDEX(DIM - i, DIM - j, k)])
-            unsigned long long src_idx = k + (midpoint_para + 1) * ((dimension - j) + (unsigned long long)dimension * (dimension - i));
-            unsigned long long dst_idx = k + (midpoint_para + 1) * (j + (unsigned long long)dimension * i);
-            cuFloatComplex src_val = box[src_idx];
-            box[dst_idx] = make_cuFloatComplex(cuCrealf(src_val), -cuCimagf(src_val));
-
-            // HIRES_box[C_INDEX(i, DIM - j, k)] = conjf(HIRES_box[C_INDEX(DIM - i, j, k)])
-            src_idx = k + (midpoint_para + 1) * (j + (unsigned long long)dimension * (dimension - i));
-            dst_idx = k + (midpoint_para + 1) * ((dimension - j) + (unsigned long long)dimension * i);
-            src_val = box[src_idx];
-            box[dst_idx] = make_cuFloatComplex(cuCrealf(src_val), -cuCimagf(src_val));
-        }
-    }
-}
-
-__global__ void adjust_complex_conj_corners_kernel(
-    cuFloatComplex *box,
-    int dimension,
-    int midpoint,
-    int midpoint_para
-) {
-    unsigned long long idx = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
-
-    // Handle i corners (i = 0 or MIDDLE)
-    // j from 1 to MIDDLE-1
-
-    if (idx >= (unsigned long long)(midpoint - 1)) return;
-
-    int j = idx + 1;  // j goes from 1 to MIDDLE-1
-
-    for (int i = 0; i <= midpoint; i += midpoint) {
-        for (int k = 0; k <= midpoint_para; k += midpoint_para) {
-            // HIRES_box[C_INDEX(i, j, k)] = conjf(HIRES_box[C_INDEX(i, DIM - j, k)])
-            unsigned long long src_idx = k + (midpoint_para + 1) * ((dimension - j) + (unsigned long long)dimension * i);
-            unsigned long long dst_idx = k + (midpoint_para + 1) * (j + (unsigned long long)dimension * i);
-            cuFloatComplex src_val = box[src_idx];
-            box[dst_idx] = make_cuFloatComplex(cuCrealf(src_val), -cuCimagf(src_val));
-        }
-    }
 }
 
 // ============================================================================
