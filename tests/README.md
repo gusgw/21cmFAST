@@ -1,127 +1,61 @@
-# 21cmFAST Test Suite
+# 21cmFAST test suite
 
-This directory contains the test suite for py21cmfast. Tests are organized into categories based on their purpose and execution time.
+The tests are ordinary pytest tests: pytest collects every `test_*.py` file under `tests/`
+(including `tests/io/`), with the options in `[tool.pytest.ini_options]` of `pyproject.toml`.
+This page describes how the suite is organised rather than listing its files, so that it does not
+go out of date as tests are added.
 
-## Running Tests
+## Running the tests
 
 ```bash
-# Run all tests
-pytest tests/
-
-# Run with verbose output
-pytest tests/ -v
-
-# Run specific test file
-pytest tests/test_config.py
-
-# Run tests in parallel
-pytest tests/ -n auto
-
-# Run with coverage
-pytest tests/ --cov=py21cmfast --cov-report=html
+pytest tests/                          # everything
+pytest tests/ -n auto                  # in parallel (pytest-xdist)
+pytest tests/test_filtering.py         # one file
+pytest tests/ -m "not slow"            # leave out the slow tests
+pytest tests/ --skip-gpu               # leave out the GPU tests (see below)
+pytest tests/ --cov=py21cmfast         # with coverage
 ```
 
-## Test Categories
+## What the files cover
 
-| Category       | Purpose                                             | Speed   | When to Run          |
-|----------------|-----------------------------------------------------|---------|----------------------|
-| Unit           | Test individual functions in isolation              | Fast    | Every commit         |
-| Component      | Test major components (IC, perturb, filtering)      | Medium  | PR validation        |
-| Integration    | Test multi-step workflows (IC -> Perturb -> Ion)    | Medium  | PR validation        |
-| Regression     | Compare outputs to known-good references            | Slow    | Release validation   |
-| I/O            | Test file reading/writing and caching               | Fast    | Every commit         |
+- **Units and structures**: one file per module or concept, for example the input and output
+  structures, serialisation, templates, configuration and exceptions.
+- **The C functions**: the filters, the Fourier transforms, the interpolation tables and the other
+  functions called through the binding (`test_cfuncs.py`, `test_c_interpolation_tables.py`,
+  `test_filtering.py`, `test_dft.py`).
+- **Single steps and drivers**: initial conditions, perturbed fields, the single-field functions,
+  the coeval and lightcone drivers, the lightconer and the global evolution.
+- **Regression against stored data**: `test_integration_features.py` compares power spectra and
+  perturbed fields with the reference files in `tests/test_data/`. Each test's tolerance is set in
+  the test itself. The reference files are made by `tests/produce_integration_test_data.py`, which
+  also lists the physics configurations they cover.
+- **Input and output**: caching, HDF5, file compatibility and migration (`tests/io/`), and the
+  high-level I/O.
+- **GPU builds**: `test_gpu_parity.py` compares the GPU and CPU code paths.
 
-### Unit Tests
+## Markers and options
 
-Fast tests for individual functions and data structures:
+Two markers are declared in `pyproject.toml`:
 
-- `test_config.py` - Configuration module
-- `test_utils.py` - Utility functions
-- `test_exceptions.py` - Exception handling
-- `test_data_exists.py` - Package data presence
-- `test_tables.py` - Data tables
-- `test_input_structs.py` - Input parameter structures
-- `test_output_structs.py` - Output data structures
-- `test_input_serialization.py` - Input serialization/deserialization
-- `test_templates.py` - Parameter templates
+- `slow`: deselect with `-m "not slow"`, or skip with `--skip-slow`.
+- `gpu`: these tests run only when `nvidia-smi` finds a GPU (and `test_gpu_parity.py` also needs
+  an extension built with CUDA);
+  otherwise they are skipped. `--skip-gpu` skips them in any case.
 
-### Component Tests
-
-Tests for major simulation components:
-
-- `test_initial_conditions.py` - Initial conditions computation
-- `test_perturb.py` - Perturbation field computation
-- `test_filtering.py` - Filtering functions
-- `test_rsds.py` - Redshift space distortions
-- `test_singlefield.py` - Single field computations
-- `test_cfuncs.py` - C function interfaces
-- `test_c_interpolation_tables.py` - C interpolation tables (extensive)
-- `test_halo_sampler.py` - Halo sampling algorithms
-- `test_lightconer.py` - Lightcone generation
-- `test_lightcones.py` - Lightcone output structures
-
-### Integration Tests
-
-End-to-end workflow tests:
-
-- `test_drivers_coev.py` - Coeval driver workflows
-- `test_drivers_lc.py` - Lightcone driver workflows
-
-### Regression Tests
-
-Tests comparing outputs to pre-computed reference data:
-
-- `test_integration_features.py` - Power spectra regression tests
-  - Reference data in `test_data/*.h5` (25 files)
-  - Tests various physics configurations
-  - Stochastic tests have higher tolerance (5%)
-
-### I/O Tests
-
-Tests for file operations and caching:
-
-- `test_high_level_io.py` - High-level I/O operations
-- `io/test_caching.py` - Caching system
-- `io/test_h5.py` - HDF5 file operations
-
-### Other Tests
-
-- `test_cli.py` - Command-line interface
-- `test_plotting.py` - Plotting functions
-- `test_classy_interface.py` - CLASS cosmology interface
+`conftest.py` also adds warning filters for the advisories that small test boxes always trigger
+(for example "Resolution is likely too low"), so that the suite can run with `-W error`, as the
+CI does.
 
 ## Fixtures
 
-Session-scoped fixtures for expensive computations (defined in `conftest.py`):
+Shared fixtures are in `tests/conftest.py`: temporary directories (session-, module- and
+test-scoped), and session-scoped defaults for the seed and the input structures, from which the
+tests build their own inputs.
 
-- `ic` - Cached InitialConditions
-- `perturbed_field` - Cached PerturbedField
-- `ionize_box` - Cached IonizedBox
-- `lc` - Cached LightCone
+## Adding a test
 
-Module-scoped fixtures:
-
-- `module_direc` - Temporary directory for module
-- `test_direc` - Temporary directory for test
-
-## Reference Data
-
-Reference data for regression tests is stored in `test_data/`:
-
-- `power_spectra_*.h5` - Power spectrum reference data
-- `perturb_field_data_*.h5` - Perturbation field reference data
-
-Reference data was last regenerated August 2025 using the nanobind codebase.
-
-## Known Issues
-
-1. **test_cli.py** - May fail with cyclopts version mismatch
-2. **sampler_ts_ir_onethread** - Higher variance (>5%) in neutral_fraction due to single-threaded execution
-3. **GPU tests** - Some tests require CUDA runtime; run on compute nodes with GPU
-
-## Adding New Tests
-
-1. Choose the appropriate category based on test scope
-2. Use existing fixtures when possible to avoid redundant computation
-3. For regression tests, add reference data to `test_data/`
-4. Use `@pytest.mark.parametrize` for testing multiple configurations
+1. Put it in the file for the module or step it tests, or start a new `test_<topic>.py`.
+2. Use the fixtures of `conftest.py` and a small box; mark expensive tests `slow`, and tests that
+   need a GPU `gpu`.
+3. For a regression test, add the configuration to `produce_integration_test_data.py` and
+   regenerate its reference data there.
