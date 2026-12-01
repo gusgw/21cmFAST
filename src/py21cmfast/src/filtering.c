@@ -1,3 +1,4 @@
+#include "filtering.h"
 
 #include <complex.h>
 #include <fftw3.h>
@@ -319,8 +320,8 @@ double multiple_scattering_filter(double k, double R_inner, double R_outer,
     return W;
 }
 
-void filter_box(fftwf_complex *box, int box_dim[3], int filter_type, float R, float R_param,
-                float R_star) {
+void filter_box_cpu(fftwf_complex *box, int box_dim[3], int filter_type, float R, float R_param,
+                    float R_star) {
     double delta_k[3] = {
         2.0 * M_PI / simulation_options_global->BOX_LEN,
         2.0 * M_PI / simulation_options_global->BOX_LEN,
@@ -411,9 +412,23 @@ void filter_box(fftwf_complex *box, int box_dim[3], int filter_type, float R, fl
     return;
 }
 
+void filter_box(fftwf_complex *box, int box_dim[3], int filter_type, float R, float R_param,
+                float R_star) {
+    bool use_cuda = USE_CUDA;  // GPU enabled based on compile-time flag
+    if (use_cuda) {
+#if USE_CUDA
+        filter_box_gpu(box, box_dim, filter_type, R, R_param, R_star);
+#else
+        LOG_ERROR("CUDA version of filter_box() called but code was not compiled for CUDA.");
+#endif
+    } else {
+        filter_box_cpu(box, box_dim, filter_type, R, R_param, R_star);
+    }
+}
+
 // Test function to filter a box without computing a whole output box
-int test_filter(float *input_box, double R, double R_param, double R_star, int filter_flag,
-                double *result) {
+int test_filter_cpu(float *input_box, double R, double R_param, double R_star, int filter_flag,
+                    double *result) {
     int i, j, k, status;
     index_huge ii, jj;
     int box_dim[3] = {
@@ -445,7 +460,7 @@ int test_filter(float *input_box, double R, double R_param, double R_star, int f
 
         memcpy(box_filtered, box_unfiltered, sizeof(fftwf_complex) * HII_KSPACE_NUM_PIXELS);
 
-        filter_box(box_filtered, box_dim, filter_flag, R, R_param, R_star);
+        filter_box_cpu(box_filtered, box_dim, filter_flag, R, R_param, R_star);
 
         dft_c2r_cube(matter_options_global->USE_FFTW_WISDOM, simulation_options_global->HII_DIM,
                      HII_D_PARA, simulation_options_global->N_THREADS, box_filtered);
@@ -468,6 +483,21 @@ int test_filter(float *input_box, double R, double R_param, double R_star, int f
     fftwf_free(box_filtered);
 
     return 0;
+}
+
+int test_filter(float *input_box, double R, double R_param, double R_star, int filter_flag,
+                double *result) {
+    bool use_cuda = USE_CUDA;  // GPU enabled based on compile-time flag
+    if (use_cuda) {
+#if USE_CUDA
+        return test_filter_gpu(input_box, R, R_param, R_star, filter_flag, result);
+#else
+        LOG_ERROR("CUDA version of test_filter() called but code was not compiled for CUDA.");
+        return 1;
+#endif
+    } else {
+        return test_filter_cpu(input_box, R, R_param, R_star, filter_flag, result);
+    }
 }
 
 double test_alpha_for_multiple_scattering(double x_em) {

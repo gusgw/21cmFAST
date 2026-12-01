@@ -36,6 +36,7 @@ c_source_files = files([
 
 # Define the CUDA source files
 cuda_source_files = files([
+  'filtering.cu',
 ])
 
 cpp_source_files = files(['_wrapper.cpp'])
