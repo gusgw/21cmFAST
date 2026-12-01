@@ -25,6 +25,15 @@ void move_halo_emissivities(double redshift, HaloCatalog *halos, float *vel_poin
 
 double cic_read_float_wrapper(float *box, double pos[3], int box_dim[3]);
 
+double *MapMass_gpu(InitialConditions *boxes, double *resampled_box, int dimension,
+                    double f_pixel_factor, double init_growth_factor, double velocity_scale,
+                    double velocity_scale_z, double velocity_scale_2LPT,
+                    double velocity_scale_2LPT_z);
+// The GPU counterpart of move_grid_masses: the growth and velocity factors as the CPU code
+// computes them, then MapMass_gpu (MapMass_gpu.cu).
+void move_grid_masses_gpu(double redshift, InitialConditions *boxes, double *resampled_box,
+                          int out_dim[3]);
+
 #ifdef __cplusplus
 }
 #endif

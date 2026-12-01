@@ -22,6 +22,7 @@
 #include "map_mass.h"
 
 void make_density_grid(float redshift, fftwf_complex *fft_density_grid, InitialConditions *boxes) {
+    bool use_cuda = USE_CUDA;
     int i, j, k;
 
     // Function for deciding the dimensions of loops when we could
@@ -104,8 +105,14 @@ void make_density_grid(float redshift, fftwf_complex *fft_density_grid, InitialC
             resampled_box = (double *)calloc(HII_TOT_NUM_PIXELS, sizeof(double));
         }
         int hi_dim[3] = {simulation_options_global->DIM, simulation_options_global->DIM, D_PARA};
-        move_grid_masses(redshift, boxes->hires_density, hi_dim, vel_pointers, vel_pointers_2LPT,
-                         box_dim, resampled_box, box_dim);
+
+        if (use_cuda) {
+            move_grid_masses_gpu(redshift, boxes, resampled_box, box_dim);
+        } else {
+            // Using CPU fallback move_grid_masses
+            move_grid_masses(redshift, boxes->hires_density, hi_dim, vel_pointers,
+                             vel_pointers_2LPT, box_dim, resampled_box, box_dim);
+        }
 
         LOG_SUPER_DEBUG("resampled_box: ");
         debugSummarizeBoxDouble(resampled_box, box_dim[0], box_dim[1], box_dim[2], STANDARD_LAYOUT,
@@ -151,6 +158,12 @@ void assign_to_lowres_grid(fftwf_complex *hires_grid, fftwf_complex *lowres_grid
     //  resolution, and the low-res grid is saved *after* the smoothing
     memcpy(saved_grid, hires_grid, sizeof(fftwf_complex) * KSPACE_NUM_PIXELS);
 
+#if USE_CUDA
+    // Filter and FFT back to real space on the device
+    filter_and_transform_gpu(
+        hires_grid, hi_dim, FILTER_TOPHAT,
+        physconst.l_factor * simulation_options_global->BOX_LEN / (lo_dim[0] + 0.0), 0., 0.);
+#else
     // Now filter the box
     filter_box(hires_grid, hi_dim, FILTER_TOPHAT,
                physconst.l_factor * simulation_options_global->BOX_LEN / (lo_dim[0] + 0.0), 0., 0.);
@@ -158,6 +171,7 @@ void assign_to_lowres_grid(fftwf_complex *hires_grid, fftwf_complex *lowres_grid
     // FFT back to real space
     dft_c2r_cube(matter_options_global->USE_FFTW_WISDOM, hi_dim[0], hi_dim[2],
                  simulation_options_global->N_THREADS, hires_grid);
+#endif
 
 #pragma omp parallel private(i, j, k) num_threads(simulation_options_global -> N_THREADS)
     {
@@ -353,6 +367,19 @@ void compute_perturbed_velocities(unsigned short axis, double redshift,
     debugSummarizeBoxComplex((fftwf_complex *)velocity_fft_grid, box_dim[0], box_dim[1],
                              box_dim[2] / 2 + 1, FFTW_COMPLEX_LAYOUT, "  ");
 
+#if USE_CUDA
+    if (matter_options_global->PERTURB_ON_HIGH_RES &&
+        simulation_options_global->DIM != simulation_options_global->HII_DIM) {
+        // Filter and FFT back to real space on the device
+        filter_and_transform_gpu(velocity_fft_grid, box_dim, FILTER_TOPHAT,
+                                 physconst.l_factor * simulation_options_global->BOX_LEN /
+                                     (simulation_options_global->HII_DIM + 0.0),
+                                 0., 0.);
+    } else {
+        dft_c2r_cube(matter_options_global->USE_FFTW_WISDOM, box_dim[0], box_dim[2],
+                     simulation_options_global->N_THREADS, velocity_fft_grid);
+    }
+#else
     if (matter_options_global->PERTURB_ON_HIGH_RES &&
         simulation_options_global->DIM != simulation_options_global->HII_DIM) {
         filter_box(velocity_fft_grid, box_dim, FILTER_TOPHAT,
@@ -363,6 +390,7 @@ void compute_perturbed_velocities(unsigned short axis, double redshift,
 
     dft_c2r_cube(matter_options_global->USE_FFTW_WISDOM, box_dim[0], box_dim[2],
                  simulation_options_global->N_THREADS, velocity_fft_grid);
+#endif
 
 #pragma omp parallel private(i, j, k) num_threads(simulation_options_global -> N_THREADS)
     {
