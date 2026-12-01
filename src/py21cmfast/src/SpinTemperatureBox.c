@@ -14,10 +14,6 @@
 #include "logger.h"
 #include "thermochem.h"
 
-/* Maximum allowed value for the kinetic temperature. Useful to set to avoid some spurious behaviour
- when the code is run with redshift poor resolution and very high X-ray heating efficiency */
-#define MAX_TK (float)5e4
-
 // a debug flag for printing results from a single cell without passing cell number to the functions
 static int debug_printed;
 
@@ -50,22 +46,8 @@ void init_first_Ts(TsBox *box, float *dens, float z) {
     }
 }
 
-// These are factors which only need to be calculated once per redshift
-struct spintemp_from_sfr_prefactors {
-    double Trad;                 // CMB temperature
-    double Trad_inv;             // inverse for acceleration (/ slower than * sometimes)
-    double Ts_prefactor;         // some volume factors
-    double xa_tilde_prefactor;   // lyman alpha prefactor
-    double xc_inverse;           // collisional prefactor
-    double dcomp_dzp_prefactor;  // compton prefactor
-    double Nb_zp;                // physical critical density (baryons)
-    double N_zp;                 // physical critical density
-    double hubble_zp;            // H(z)
-    double growth_zp;
-    double dgrowth_dzp;
-    double dt_dzp;
-};
-
+// struct spintemp_from_sfr_prefactors (the factors computed once per redshift) and MAX_TK are
+// in SpinTemperatureBox.h, which the GPU kernel shares.
 void set_zp_consts(double zp, struct spintemp_from_sfr_prefactors *consts) {
     // constant prefactors
     double gamma_alpha;
@@ -353,6 +335,41 @@ int ComputeTsBox(float redshift, float prev_redshift, PerturbedField *perturbed_
 
         dzp = redshift - prev_redshift;
 
+#if USE_CUDA
+        // The same per-cell calculation (get_Ts_fast) on the GPU, with every heating term and
+        // the same tables (SpinTemperatureBox.cu)
+        compute_ts_cells_gpu(redshift, dzp, &zp_consts, perturbed_field, radiation_fields,
+                             previous_spin_temp, this_spin_temp);
+#if LOG_LEVEL < DEBUG_LEVEL
+        (void)J_alpha_ave;
+        (void)J_LW_ave;
+        (void)lya_flux_continuum_ave;
+        (void)lya_flux_injected_ave;
+#else
+        for (box_ct = 0; box_ct < HII_TOT_NUM_PIXELS; box_ct++) {
+            xion_ave += radiation_fields->xray_ionization_rate[box_ct];
+            if (astro_options_global->USE_X_RAY_HEATING) {
+                xheat_ave += radiation_fields->xray_heating_rate[box_ct];
+            }
+            if (astro_options_global->USE_MCGS) {
+                J_LW_ave += this_spin_temp->J_21_LW[box_ct];
+            }
+            if (astro_options_global->USE_LYA_HEATING) {
+                lya_flux_injected_ave += radiation_fields->lya_flux_injected[box_ct];
+                lya_flux_continuum_ave += radiation_fields->lya_flux_continuum[box_ct];
+                J_alpha_ave += radiation_fields->xray_lya_flux[box_ct] +
+                               radiation_fields->lya_flux_continuum[box_ct] +
+                               radiation_fields->lya_flux_injected[box_ct];
+            } else {
+                J_alpha_ave += radiation_fields->xray_lya_flux[box_ct] +
+                               radiation_fields->lya_flux_continuum_injected[box_ct];
+            }
+            x_e_ave += this_spin_temp->xray_ionised_fraction[box_ct];
+            Tk_ave += this_spin_temp->kinetic_temp_neutral[box_ct];
+            Ts_ave += this_spin_temp->spin_temperature[box_ct];
+        }
+#endif
+#else
 #pragma omp parallel private(box_ct) num_threads(simulation_options_global -> N_THREADS)
         {
             double curr_delta;
@@ -451,6 +468,7 @@ int ComputeTsBox(float redshift, float prev_redshift, PerturbedField *perturbed_
 #endif
             }
         }
+#endif  // USE_CUDA
 
 #if LOG_LEVEL >= DEBUG_LEVEL
         x_e_ave /= (double)HII_TOT_NUM_PIXELS;

@@ -55,6 +55,13 @@
 static double BinWidth_pH, inv_BinWidth_pH, BinWidth_elec, inv_BinWidth_elec, BinWidth_10,
     inv_BinWidth_10;
 
+// The spline tables of kappa_10, kappa_10_pH and kappa_10_elec, and the Lyman-alpha heating
+// tables of Energy_Lya_heating, as their functions fill them (flag 1). The GPU spin-temperature
+// kernel (SpinTemperatureBox.cu) reads them through get_kappa_spline_tables and
+// get_lya_heating_table, so that it interpolates exactly the tables the CPU code does.
+static KappaSplineTables kappa_tables;
+static LyaHeatingTable lya_heating_table;
+
 int init_heat() {
     kappa_10(1.0, 1);
     kappa_10_elec(1.0, 1);
@@ -463,6 +470,8 @@ double kappa_10(double TK, int flag) {
         kap_spline[28] = -21.0835560288;
         tkin_spline[29] = 9.21034037198;
         kap_spline[29] = -20.9627928675;
+        kappa_tables.T_10 = tkin_spline;
+        kappa_tables.kappa_10 = kap_spline;
     }
 
     TK = log(TK);
@@ -554,6 +563,8 @@ double kappa_10_pH(double T, int flag) {
         kappa_spline[28] = -20.0629513946;
         TK_spline[29] = 9.90348755254;
         kappa_spline[29] = -19.9343540344;
+        kappa_tables.T_pH = TK_spline;
+        kappa_tables.kappa_pH = kappa_spline;
     }
 
     T = log(T);
@@ -648,6 +659,8 @@ double kappa_10_elec(double T, int flag) {
         kappa_spline[28] = -19.0813436512;
         TK_spline[29] = 11.512925465;
         kappa_spline[29] = -19.408859606;
+        kappa_tables.T_elec = TK_spline;
+        kappa_tables.kappa_elec = kappa_spline;
     }
 
     T = log(T);
@@ -1375,6 +1388,8 @@ double Energy_Lya_heating(double Tk, double Ts, double tau_gp, int flag) {
         }
 
         fclose(F);
+        lya_heating_table.dEC = dEC;
+        lya_heating_table.dEI = dEI;
         return 0;
     }
 
@@ -1387,4 +1402,30 @@ double Energy_Lya_heating(double Tk, double Ts, double tau_gp, int flag) {
         Throw(ValueError);
     }
     return ans;
+}
+
+// Accessors for the GPU spin-temperature kernel (see kappa_tables above)
+KappaSplineTables get_kappa_spline_tables(void) {
+    KappaSplineTables t = kappa_tables;
+    t.n_points = KAPPA_10_NPTS_Spline;
+    t.BinWidth_10 = BinWidth_10;
+    t.inv_BinWidth_10 = inv_BinWidth_10;
+    t.BinWidth_pH = BinWidth_pH;
+    t.inv_BinWidth_pH = inv_BinWidth_pH;
+    t.BinWidth_elec = BinWidth_elec;
+    t.inv_BinWidth_elec = inv_BinWidth_elec;
+    return t;
+}
+
+LyaHeatingTable get_lya_heating_table(void) {
+    LyaHeatingTable t = lya_heating_table;
+    t.n_T = nT;
+    t.n_taugp = ngp;
+    t.log10_Tk_min = Tk_min;
+    t.log10_Tk_max = Tk_max;
+    t.log10_Ts_min = Ts_min;
+    t.log10_Ts_max = Ts_max;
+    t.log10_taugp_min = taugp_min;
+    t.log10_taugp_max = taugp_max;
+    return t;
 }
