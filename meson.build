@@ -7,6 +7,29 @@ project('21cmFAST', ['c', 'cpp'],
 # ==============================================================================
 # Environment Variable Handling
 # ==============================================================================
+# PY21C_USE_CUDA=TRUE asks for the GPU build.
+
+py21c_cuda_str = run_command('printenv', 'PY21C_USE_CUDA', check: false).stdout().strip()
+
+if py21c_cuda_str != ''
+    # PY21C_USE_CUDA wins over the meson option use_cuda
+    if py21c_cuda_str == 'TRUE'
+        env_cuda_flag = true
+        message('CUDA enabled via PY21C_USE_CUDA=TRUE')
+    else
+        env_cuda_flag = false
+        message('CUDA disabled via PY21C_USE_CUDA=' + py21c_cuda_str)
+    endif
+else
+    # Fall back to meson option
+    env_cuda_flag = get_option('use_cuda')
+    if env_cuda_flag
+        message('CUDA enabled via meson option')
+    else
+        message('CUDA disabled (default)')
+    endif
+endif
+
 # Read other PY21C_* environment variables
 # These are passed to src/py21cmfast/src/meson.build via variables
 
@@ -41,6 +64,14 @@ endif
 
 message('Optimization level: ' + py21c_opt_level)
 
+# PY21C_CUDA_DEBUG: CUDA-specific debug symbols (-g -G -lineinfo)
+env_py21c_cuda_debug = run_command('printenv', 'PY21C_CUDA_DEBUG', check: false).stdout().strip()
+py21c_cuda_debug_flag = (env_py21c_cuda_debug == 'TRUE')
+
+if py21c_cuda_debug_flag and not env_cuda_flag
+    warning('PY21C_CUDA_DEBUG=TRUE has no effect when CUDA is disabled')
+endif
+
 # PY21C_PGO_PHASE: generate, use, or empty (disabled)
 env_py21c_pgo_phase = run_command('printenv', 'PY21C_PGO_PHASE', check: false).stdout().strip()
 py21c_pgo_phase = env_py21c_pgo_phase
@@ -59,6 +90,21 @@ endif
 
 if py21c_pgo_phase != ''
     message('PGO profile directory: ' + py21c_pgo_dir)
+endif
+
+nvcc_prog = find_program('nvcc', required: false)
+
+# Add CUDA language if both the environment variable is set AND nvcc is available
+if env_cuda_flag and nvcc_prog.found()
+  add_languages('cuda')
+  # For CUDA, we need to pass the C++ standard as a compiler argument since we're adding the language dynamically
+  add_project_arguments('--std=c++17', language: 'cuda')
+  message('CUDA enabled: nvcc found at ' + nvcc_prog.full_path())
+else
+  if env_cuda_flag and not nvcc_prog.found()
+    warning('USE_CUDA=TRUE but nvcc not found, building CPU-only version')
+  endif
+  message('Building CPU-only version')
 endif
 
 py = import('python').find_installation(pure: false)

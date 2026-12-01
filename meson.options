@@ -1,2 +1,4 @@
 # Define the log level option
 option('log_level', type: 'string', value: 'ERROR', description: 'Set the log level (e.g., NO_LOG, ERROR, WARNING, INFO, DEBUG, SUPER_DEBUG, ULTRA_DEBUG)')
+option('use_cuda',type: 'boolean', value: false, description: 'Attempt to find and use CUDA in the compilation if set to TRUE')
+option('gpu_arch', type: 'string', value: '', description: 'CUDA architecture to build for, e.g. sm_80 or 80; empty means detect it with nvidia-smi on the build machine')

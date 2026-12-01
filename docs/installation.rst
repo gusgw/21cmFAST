@@ -157,6 +157,28 @@ By default the C code is compiled with ``-Ofast``. Set ``PY21C_OPT_LEVEL`` to
 to add ``-march=native`` and link-time optimisation (the result then runs only on
 machines like the one that built it).
 
+GPU support
+~~~~~~~~~~~
+21cmFAST can run most of its calculation on an NVIDIA GPU. To build it with GPU support,
+install the CUDA toolkit so that ``nvcc`` is on your path, and set ``PY21C_USE_CUDA``::
+
+    PY21C_USE_CUDA=TRUE pip install .
+
+The build compiles for the GPU of the machine that builds it, which it finds with
+``nvidia-smi``. To build for another card, name its architecture::
+
+    PY21C_USE_CUDA=TRUE pip install . -Csetup-args=-Dgpu_arch=sm_89
+
+If ``nvcc`` cannot be found, the build warns you and makes the ordinary CPU version. You
+can check which version you have with ``py21cmfast.c_21cmfast.USE_CUDA``. Set
+``PY21C_CUDA_DEBUG=TRUE`` as well to compile the GPU code for a debugger.
+
+The GPU computes the initial conditions, the perturbed field, the filtering, the
+ionisation field and the spin temperature. Runs with relative velocities compute their
+initial conditions on the CPU, and the halo sampler always runs on the CPU. The random
+numbers are drawn on the CPU in every case, so a given seed gives the same fields on
+both, to within rounding. We have tested the GPU build with CUDA 13.4.
+
 
 Logging in C-Code
 ~~~~~~~~~~~~~~~~~

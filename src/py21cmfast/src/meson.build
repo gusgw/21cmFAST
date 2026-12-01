@@ -34,6 +34,10 @@ c_source_files = files([
   'map_mass.c',
 ])
 
+# Define the CUDA source files
+cuda_source_files = files([
+])
+
 cpp_source_files = files(['_wrapper.cpp'])
 
 # Define the 21cmFast dependencies
@@ -151,10 +155,14 @@ if env_fftw_inc != ''
 endif
 
 
+# CUDA dependency (optional)
+# The root meson.build already checked for USE_CUDA environment variable and nvcc availability
+cuda_dep = dependency('cuda', version: '>=10.0', required: false)
+
 # ==============================================================================
 # Optimization Flags based on PY21C_* environment variables
 # ==============================================================================
-# py21c_opt_level, py21c_debug_flag, py21c_pgo_phase
+# py21c_opt_level, py21c_debug_flag, py21c_cuda_debug_flag, py21c_pgo_phase
 # are set in the root meson.build
 
 # Export all symbols to ensure visibility for profiling
@@ -191,7 +199,66 @@ elif py21c_pgo_phase == 'use'
     add_project_link_arguments('-fprofile-use=' + py21c_pgo_dir, language: ['c', 'cpp'])
 endif
 
-all_source_files = c_source_files + cpp_source_files
+# Check if CUDA language is available (this will be true only if root meson.build successfully added it)
+if env_cuda_flag and nvcc_prog.found() and cuda_dep.found()
+  message('Using CUDA compilation in source build')
+  cuda_compiler = meson.get_compiler('cuda')
+  add_project_arguments('-DUSE_CUDA=1', language: ['c', 'cpp', 'cuda'])
+
+  # Apply CUDA optimization and debug flags
+  # PY21C_CUDA_DEBUG or py21c_opt_level='debug' enables full CUDA debugging
+  if py21c_cuda_debug_flag or py21c_opt_level == 'debug'
+    # -G enables device debugging (overrides -lineinfo, so we don't add both)
+    message('Applying CUDA debug flags: -g -G')
+    add_project_arguments('-g', '-G', language: 'cuda')
+  else
+    # Just line info for profiling, no full device debugging
+    add_project_arguments('-lineinfo', language: 'cuda')
+  endif
+
+  # CUDA architecture: the gpu_arch option if given, else the GPU of the build
+  # machine. One architecture is used for every compile and for the device
+  # link: without -arch on the link, nvcc links for its own default
+  # architecture and leaves an empty image, and the runtime must then find
+  # matching per-object code or compile PTX at load time.
+  cuda_arch = get_option('gpu_arch')
+  if cuda_arch == ''
+    detect_arch_cmd = run_command('nvidia-smi', '--query-gpu=compute_cap', '--format=csv,noheader,nounits', check: false)
+    if detect_arch_cmd.returncode() == 0 and detect_arch_cmd.stdout().strip() != ''
+      # Parse the compute capability (e.g., "7.5" -> "sm_75")
+      compute_cap = detect_arch_cmd.stdout().strip().split('\n')[0]
+      cuda_arch = 'sm_' + compute_cap.split('.')[0] + compute_cap.split('.')[1]
+      message('Detected GPU architecture: ' + cuda_arch)
+    else
+      error('Cannot detect the GPU architecture (nvidia-smi failed); set it with -Dgpu_arch=sm_NN')
+    endif
+  elif not cuda_arch.startswith('sm_')
+    cuda_arch = 'sm_' + cuda_arch
+  endif
+  message('CUDA architecture for compiles and the device link: ' + cuda_arch)
+
+  cuda_args = [
+    '-arch=' + cuda_arch,
+    '--extended-lambda',
+    '--expt-relaxed-constexpr',
+    '-rdc=true',  # Enable relocatable device code for cross-file __device__ globals
+  ]
+  add_project_arguments(cuda_args, language: 'cuda')
+  add_project_link_arguments('-arch=' + cuda_arch, language: 'cuda')
+
+  # Add CUDA runtime library and cuFFT
+  cuda_rt = cuda_compiler.find_library('cudart', required: true)
+  cufft = cuda_compiler.find_library('cufft', required: true)
+  deps = deps + [cuda_dep, cuda_rt, cufft]
+
+  # Include CUDA source files
+  all_source_files = c_source_files + cuda_source_files + cpp_source_files
+else
+  message('Using CPU-only compilation in source build')
+  add_project_arguments('-DUSE_CUDA=0', language: ['c', 'cpp'])
+  # Only include C/C++ files, no CUDA files
+  all_source_files = c_source_files + cpp_source_files
+endif
 
 # The C code's log level, as with the earlier setuptools build: LOG_LEVEL may be a
 # non-negative integer or a level name in any case; without it the level is DEBUG for

@@ -119,6 +119,7 @@ fallback_version = "0.0.0"
 testpaths = ["tests"]
 markers = [
     "slow: mark test as slow running (deselect with '-m \"not slow\"')",
+    "gpu: mark test as requiring GPU (deselect with '-m \"not gpu\"')",
 ]
 
 [tool.ruff]
