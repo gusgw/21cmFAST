@@ -1358,3 +1358,14 @@ double evaluate_dsigma_square_dm(double lnM) {
     }
     return dsigmasqdm_z0(exp(lnM));
 }
+
+// Accessor for the GPU conditional N_ion kernel (IonisationBox.cu): the tables that
+// evaluate_nion_conditional_acg and evaluate_nion_conditional_mcg interpolate.
+void get_nion_conditional_tables(RGTable1D_f **acg_1d, RGTable2D_f **acg_2d, RGTable2D_f **mcg_2d,
+                                 RGTable2D_f **acg_2d_prev, RGTable2D_f **mcg_2d_prev) {
+    *acg_1d = &Nion_conditional_table1D_acg;
+    *acg_2d = &Nion_conditional_table2D_acg;
+    *mcg_2d = &Nion_conditional_table2D_mcg;
+    *acg_2d_prev = &Nion_conditional_table2D_acg_prev;
+    *mcg_2d_prev = &Nion_conditional_table2D_mcg_prev;
+}

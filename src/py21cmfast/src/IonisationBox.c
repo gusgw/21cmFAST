@@ -31,6 +31,10 @@
 #include "recombinations.h"
 #include "thermochem.h"
 
+#if USE_CUDA
+#include "IonisationBox_gpu.h"
+#endif
+
 #define LOG10_MTURN_MAX ((double)(10))  // maximum mturn limit enforced on grids
 #define HII_ROUND_ERR (1e-5)            // do not run excursion-set below this expected HII fraction
 
@@ -566,6 +570,176 @@ double set_fully_neutral_box(IonizedBox *box, TsBox *spin_temp, PerturbedField *
     return global_xH;
 }
 
+#if USE_CUDA
+// GPU build: the unfiltered k-space grids of one ComputeIonizedBox call are copied to the device
+// once, before the radius loop; at each radius each grid is filtered and transformed back to real
+// space on the device (filter_and_transform_device), and only the real-space result comes back.
+// The grids and filters are those of the CPU code in copy_filter_transform below.
+static struct DeviceFilterBuffers ionbox_device_grids;
+
+static void upload_unfiltered_grids(struct FilteredGrids *fg_struct,
+                                    struct IonBoxConstants *consts) {
+    int box_dim[3] = {simulation_options_global->HII_DIM, simulation_options_global->HII_DIM,
+                      HII_D_PARA};
+    fftwf_complex *grids[MAX_DEVICE_FILTER_FIELDS];
+    int n = 0;
+    grids[n++] = fg_struct->deltax_unfiltered;
+    if (astro_options_global->USE_TS_FLUCT) grids[n++] = fg_struct->xe_unfiltered;
+    if (consts->filter_recombinations) grids[n++] = fg_struct->N_rec_unfiltered;
+    if (consts->lagrangian_source_grids) {
+        grids[n++] = fg_struct->stars_unfiltered;
+        if (uses_recombination(astro_options_global->RECOMB_MODEL))
+            grids[n++] = fg_struct->sfr_unfiltered;
+    } else {
+        if (astro_options_global->USE_REIONIZATION_PHOTOHEATING_FEEDBACK)
+            grids[n++] = fg_struct->log10_mturn_acg_grid_unfiltered;
+        if (astro_options_global->USE_MCGS) {
+            grids[n++] = fg_struct->prev_deltax_unfiltered;
+            grids[n++] = fg_struct->log10_mturn_mcg_grid_unfiltered;
+        }
+    }
+    init_device_filter_buffers(&ionbox_device_grids, box_dim, grids, n);
+}
+
+static void copy_filter_transform_gpu(struct FilteredGrids *fg_struct,
+                                      struct IonBoxConstants *consts, struct RadiusSpec rspec) {
+    struct DeviceFilterBuffers *d = &ionbox_device_grids;
+    bool filter = rspec.R_index > 0;
+    float R = rspec.R;
+    filter_and_transform_device(d, fg_struct->deltax_unfiltered, fg_struct->deltax_filtered, filter,
+                                consts->hii_filter, R, 0.);
+    if (astro_options_global->USE_TS_FLUCT) {
+        filter_and_transform_device(d, fg_struct->xe_unfiltered, fg_struct->xe_filtered, filter,
+                                    consts->hii_filter, R, 0.);
+    }
+    if (consts->filter_recombinations) {
+        filter_and_transform_device(d, fg_struct->N_rec_unfiltered, fg_struct->N_rec_filtered,
+                                    filter, consts->hii_filter, R, 0.);
+    }
+    if (consts->lagrangian_source_grids) {
+        int filter_hf = astro_options_global->USE_EXP_FILTER ? FILTER_EXP_MFP : consts->hii_filter;
+        filter_and_transform_device(d, fg_struct->stars_unfiltered, fg_struct->stars_filtered,
+                                    filter, filter_hf, R, consts->mfp_meandens);
+        if (uses_recombination(astro_options_global->RECOMB_MODEL)) {
+            filter_and_transform_device(d, fg_struct->sfr_unfiltered, fg_struct->sfr_filtered,
+                                        filter, filter_hf, R, consts->mfp_meandens);
+        }
+    } else {
+        if (astro_options_global->USE_REIONIZATION_PHOTOHEATING_FEEDBACK) {
+            filter_and_transform_device(d, fg_struct->log10_mturn_acg_grid_unfiltered,
+                                        fg_struct->log10_mturn_acg_grid_filtered, filter,
+                                        consts->hii_filter, R, 0.);
+        }
+        if (astro_options_global->USE_MCGS) {
+            filter_and_transform_device(d, fg_struct->prev_deltax_unfiltered,
+                                        fg_struct->prev_deltax_filtered, filter, consts->hii_filter,
+                                        R, 0.);
+            filter_and_transform_device(d, fg_struct->log10_mturn_mcg_grid_unfiltered,
+                                        fg_struct->log10_mturn_mcg_grid_filtered, filter,
+                                        consts->hii_filter, R, 0.);
+        }
+    }
+}
+
+// The conditional N_ion is evaluated on the GPU for Eulerian source grids with interpolation
+// tables. The Lagrangian (halo) source grids need no evaluation, only clipping, and without
+// interpolation tables every cell needs an integral; both stay on the CPU.
+static bool conditional_nion_on_gpu(void) {
+    return !source_model_uses_lagrangian_grids(matter_options_global->SOURCE_MODEL) &&
+           uses_hmf_interpolation(matter_options_global->USE_INTERPOLATION_TABLES);
+}
+
+// calculate_conditional_nion on the GPU: the device evaluates N_ion from its copies of the
+// filtered grids (the same values as the host copies, which setup_integration_tables has
+// clipped and the kernel clips in the same way), and the host applies the clipping that
+// find_ionised_regions relies on to its own copies.
+static void calculate_conditional_nion_on_gpu(IonizedBox *box, IonizedBox *previous_ionize_box,
+                                              struct FilteredGrids *fg_struct,
+                                              struct IonBoxConstants *consts,
+                                              struct RadiusSpec *rspec) {
+    struct DeviceFilterBuffers *d = &ionbox_device_grids;
+    int box_dim[3] = {simulation_options_global->HII_DIM, simulation_options_global->HII_DIM,
+                      HII_D_PARA};
+    int fc_r_idx = consts->need_mcgs_nion ? rspec->R_index : 0;
+    index_huge offset = (index_huge)fc_r_idx * HII_TOT_NUM_PIXELS;
+
+    struct NionSpecGPU spec;
+    spec.acg_table_2d = astro_options_global->USE_REIONIZATION_PHOTOHEATING_FEEDBACK &&
+                        source_model_is_mass_dependent(matter_options_global->SOURCE_MODEL);
+    spec.mturn_acg_from_grid = astro_options_global->USE_REIONIZATION_PHOTOHEATING_FEEDBACK;
+    spec.mcgs = consts->need_mcgs_nion;
+    spec.prev_term = spec.mcgs && (previous_ionize_box->nion_unconditional_mcg +
+                                       previous_ionize_box->nion_unconditional_acg >
+                                   1e-4);
+    spec.log10_mturn_acg_homogeneous = log10(consts->scale_consts.mturn_acg_homogeneous);
+    spec.mcg_acg_mturn_limit = consts->scale_consts.atomic_cooling_threshold * 1.001;
+    spec.nion_prefactor_acg = consts->nion_prefactor_acg;
+    spec.nion_prefactor_mcg = consts->nion_prefactor_mcg;
+    spec.log10_mturn_max = LOG10_MTURN_MAX;
+
+    const float *d_mturn_acg = NULL, *d_prev_deltax = NULL, *d_mturn_mcg = NULL;
+    float *h_nion_mcg = NULL;
+    const float *h_prev_nion_acg = NULL, *h_prev_nion_mcg = NULL;
+    if (spec.mturn_acg_from_grid)
+        d_mturn_acg = device_filtered_output(d, fg_struct->log10_mturn_acg_grid_unfiltered);
+    if (spec.mcgs) {
+        d_prev_deltax = device_filtered_output(d, fg_struct->prev_deltax_unfiltered);
+        d_mturn_mcg = device_filtered_output(d, fg_struct->log10_mturn_mcg_grid_unfiltered);
+        h_nion_mcg = box->nion_conditional_filtered_mcg + offset;
+        h_prev_nion_acg = previous_ionize_box->nion_conditional_filtered_acg + offset;
+        h_prev_nion_mcg = previous_ionize_box->nion_conditional_filtered_mcg + offset;
+    }
+
+    double nion_total_acg, nion_total_mcg;
+    calculate_conditional_nion_gpu(
+        &spec, box_dim, device_filtered_output(d, fg_struct->deltax_unfiltered), d_prev_deltax,
+        d_mturn_acg, d_mturn_mcg, h_prev_nion_acg, h_prev_nion_mcg,
+        box->nion_conditional_filtered_acg + offset, h_nion_mcg, &nion_total_acg, &nion_total_mcg);
+
+    if (spec.mcgs) {
+        if (isfinite(nion_total_acg) == 0) {
+            LOG_ERROR("N_ion_acg is either infinite or NaN! R_index %d R %g", rspec->R_index,
+                      rspec->R);
+        }
+        if (isfinite(nion_total_mcg) == 0) {
+            LOG_ERROR("N_ion_mcg is either infinite or NaN R_index %d R=%g", rspec->R_index,
+                      rspec->R);
+            Throw(InfinityorNaNError);
+        }
+    }
+
+    // The host's grids get the clipping of calculate_conditional_nion
+#pragma omp parallel num_threads(simulation_options_global->N_THREADS)
+    {
+        int x, y, z;
+        index_huge index_f;
+#pragma omp for
+        for (x = 0; x < box_dim[0]; x++) {
+            for (y = 0; y < box_dim[1]; y++) {
+                for (z = 0; z < box_dim[2]; z++) {
+                    index_f = grid_index_fftw_r(x, y, z, box_dim);
+                    *((float *)fg_struct->deltax_filtered + index_f) = fmaxf(
+                        *((float *)fg_struct->deltax_filtered + index_f), -1. + FRACT_FLOAT_ERR);
+                    if (consts->filter_recombinations) {
+                        *((float *)fg_struct->N_rec_filtered + index_f) =
+                            fmaxf(*((float *)fg_struct->N_rec_filtered + index_f), 0.0);
+                    }
+                    if (astro_options_global->USE_TS_FLUCT) {
+                        *((float *)fg_struct->xe_filtered + index_f) =
+                            fmaxf(*((float *)fg_struct->xe_filtered + index_f), 0.);
+                        *((float *)fg_struct->xe_filtered + index_f) =
+                            fminf(*((float *)fg_struct->xe_filtered + index_f), 0.999);
+                    }
+                }
+            }
+        }
+    }
+
+    rspec->nion_conditional_ave_acg = nion_total_acg / HII_TOT_NUM_PIXELS;
+    rspec->nion_conditional_ave_mcg = nion_total_mcg / HII_TOT_NUM_PIXELS;
+}
+#endif
+
 // TODO: SPEED TEST THE FOLLOWING ORDERS:
 //  (copy,copy,copy....) (filter,filter,filter,...) (transform,transform,...)
 //  (copy,filter,transform), (copy,filter,transform), (copy,filter,transform)...
@@ -573,6 +747,10 @@ double set_fully_neutral_box(IonizedBox *box, TsBox *spin_temp, PerturbedField *
 //   if the second is faster, make a function to do this for one grid
 void copy_filter_transform(struct FilteredGrids *fg_struct, struct IonBoxConstants *consts,
                            struct RadiusSpec rspec) {
+#if USE_CUDA
+    copy_filter_transform_gpu(fg_struct, consts, rspec);
+    return;
+#endif
     int box_dim[3] = {simulation_options_global->HII_DIM, simulation_options_global->HII_DIM,
                       HII_D_PARA};
 
@@ -766,6 +944,12 @@ void setup_integration_tables(struct FilteredGrids *fg_struct, struct IonBoxCons
 void calculate_conditional_nion(IonizedBox *box, IonizedBox *previous_ionize_box,
                                 struct FilteredGrids *fg_struct, struct IonBoxConstants *consts,
                                 struct RadiusSpec *rspec) {
+#if USE_CUDA
+    if (conditional_nion_on_gpu()) {
+        calculate_conditional_nion_on_gpu(box, previous_ionize_box, fg_struct, consts, rspec);
+        return;
+    }
+#endif
     double nion_total_acg = 0., nion_total_mcg = 0.;
     // TODO: make proper error tracking through the parallel region
     bool error_flag;
@@ -1365,6 +1549,24 @@ int ComputeIonizedBox(float redshift, float prev_redshift, PerturbedField *pertu
         // Do each time to avoid Python garbage collection issues
         omp_set_num_threads(simulation_options_global->N_THREADS);
 
+#if USE_CUDA
+        // The GPU evaluates the conditional N_ion only for Eulerian source grids with
+        // interpolation tables (conditional_nion_on_gpu); say once when it does not.
+        static bool gpu_fallback_logged = false;
+        if (!gpu_fallback_logged && !conditional_nion_on_gpu()) {
+            if (source_model_uses_lagrangian_grids(matter_options_global->SOURCE_MODEL)) {
+                LOG_WARNING(
+                    "GPU build: with Lagrangian (halo) source grids the ionisation's conditional "
+                    "N_ion stage runs on the CPU.");
+            } else {
+                LOG_WARNING(
+                    "GPU build: without HMF interpolation tables the ionisation's conditional "
+                    "N_ion stage runs on the CPU.");
+            }
+            gpu_fallback_logged = true;
+        }
+#endif
+
         index_huge ct;
 
         double global_xH;
@@ -1528,6 +1730,9 @@ int ComputeIonizedBox(float redshift, float prev_redshift, PerturbedField *pertu
 
             int R_ct;
             struct RadiusSpec curr_radius;
+#if USE_CUDA
+            upload_unfiltered_grids(grid_struct, &ionbox_constants);
+#endif
             for (R_ct = n_radii; R_ct--;) {
                 curr_radius = radii_spec[R_ct];
 
@@ -1584,6 +1789,10 @@ int ComputeIonizedBox(float redshift, float prev_redshift, PerturbedField *pertu
                                   "  ");
 #endif
             }
+#if USE_CUDA
+            free_device_filter_buffers(&ionbox_device_grids);
+            free_conditional_nion_gpu();
+#endif
             if (!matter_options_global->MINIMIZE_MEMORY) {
                 set_ionized_temperatures(box, perturbed_field, spin_temp, &ionbox_constants);
             }

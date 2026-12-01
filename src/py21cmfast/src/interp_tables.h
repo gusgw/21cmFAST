@@ -2,6 +2,7 @@
 #define _INTERP_TABLES_H
 
 #include "InputParameters.h"
+#include "interpolation.h"
 #include "scaling_relations.h"
 
 #ifdef __cplusplus
@@ -87,6 +88,10 @@ void free_sigma_tables();
 void free_conditional_tables();
 void free_unconditional_tables();
 void free_dndm_tables();
+
+// Accessor for the GPU conditional N_ion kernel (IonisationBox.cu).
+void get_nion_conditional_tables(RGTable1D_f **acg_1d, RGTable2D_f **acg_2d, RGTable2D_f **mcg_2d,
+                                 RGTable2D_f **acg_2d_prev, RGTable2D_f **mcg_2d_prev);
 
 #ifdef __cplusplus
 }

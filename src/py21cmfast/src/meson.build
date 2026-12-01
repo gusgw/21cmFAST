@@ -39,6 +39,7 @@ cuda_source_files = files([
   'filtering.cu',
   'InitialConditions_gpu.cu',
   'MapMass_gpu.cu',
+  'IonisationBox.cu',
 ])
 
 cpp_source_files = files(['_wrapper.cpp'])
